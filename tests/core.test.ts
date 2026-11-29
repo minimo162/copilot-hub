@@ -500,7 +500,15 @@ test("active sessions slide up to 24 hours and manual prompt stays outside snaps
     req("/settings", "PATCH", { site: "https://example.invalid", library });
   assert.equal((await patch("first")).status, 200);
   assert.equal((await patch("revised")).status, 200);
+  assert.equal((await req("/settings", "PATCH", {baseFolder:"/General/test/"})).status, 200);
+  assert.equal(engine.settings().baseFolder, "General/test");
+  assert.equal((await req("/settings", "PATCH", {account:"corrected@example.invalid"})).status, 200);
+  db.put("approval", { id: "prior" });
+  assert.equal((await req("/settings", "PATCH", {account:"another@example.invalid"})).status, 409);
+  db.del("approval", "prior");
   engine.syncChange({ last: now });
+  assert.equal((await req("/settings", "PATCH", {account:"another@example.invalid"})).status, 409);
+  assert.equal((await req("/settings", "PATCH", {baseFolder:"General/other"})).status, 409);
   assert.equal((await patch("another")).status, 409);
   for (let i = 0; i < 7; i++) {
     now += 3 * 3600000;

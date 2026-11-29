@@ -87,6 +87,7 @@ export function Conversation({
   id,
   messages,
   busy,
+  demoReady,
   generating,
   cardState,
   send,
@@ -96,6 +97,7 @@ export function Conversation({
   id: string;
   messages: Msg[];
   busy: boolean;
+  demoReady: boolean;
   generating: boolean;
   cardState: string;
   send: (s: string, mode: string) => Promise<void>;
@@ -168,7 +170,13 @@ export function Conversation({
                 <Layers size={29} />
               </span>
               <h1>何から始めますか？</h1>
-              <p>依頼を入力して、作業を始めましょう。</p>
+              <button disabled={!demoReady || busy || !!draft} onClick={() => {
+                const demo = "Teams 投稿デモとして、general チャネルに「Copilot Hub からのテスト投稿です。」を送る承認案を作成してください。末尾の JSON の tool_calls に teams.post を1件含め、args に channelKey と text を指定してください。";
+                setMode("single");
+                setDraft(demo);
+                sessionStorage.setItem(key, demo);
+              }}>Teams 投稿デモを試す</button>
+              {!demoReady && <p>Teams 投稿デモを使うには、左の「設定」でサイトと職場アカウントを登録してください。</p>}
             </div>
           )}
           <div className="reading">

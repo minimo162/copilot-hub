@@ -13,7 +13,7 @@ import {
 import { fromText, fromDOM } from "../roles/output";
 import { chat, type Selectors } from "../cdp/copilot";
 import { CDP } from "../cdp/client";
-import { SP } from "../cdp/sharepoint";
+import { SP, memoryFolders } from "../cdp/sharepoint";
 import type { Thread, Run, Msg, Approval } from "@hub/contracts";
 export type { Thread, Run, Msg, Approval } from "@hub/contracts";
 interface Sync {
@@ -224,7 +224,7 @@ export class Engine {
     return p;
   }
   finish(r: Run, out: ReturnType<typeof fromText>) {
-    this.message(r, "assistant", out.body);
+    let discardedTools = out.discardedTools;
     r.outputs[r.stage] = out.body;
     const next: Record<string, string> = {
       plan: "implement",
@@ -234,6 +234,7 @@ export class Engine {
     const stage =
       next[r.stage] ??
       (r.stage === "decide" && out.body.startsWith("[REVISE]") ? "revise" : "");
+    if (stage && out.actions?.tool_calls.length) discardedTools = true;
     if (!stage && out.actions) {
       const change = out.actions.canonical_proposal,
         ctx = this.mem.find("canonical/CONTEXT.md");
@@ -253,13 +254,18 @@ export class Engine {
       }
       for (const m of out.actions.memory_candidates)
         this.mem.inbox(this.config.roles[r.stage].inboxRole, m.fact, r.id);
+      const { account: actor, site } = this.settings();
       for (const t of out.actions.tool_calls) {
+        if (!actor.trim() || !site) {
+          discardedTools = true;
+          continue;
+        }
         try {
           this.tools.validateTool(t);
         } catch {
+          discardedTools = true;
           continue;
         }
-        const actor = this.settings().account;
         const a: Approval = {
           id: uid(),
           runId: r.id,
@@ -280,6 +286,7 @@ export class Engine {
         this.db.event("approval.required", a);
       }
     }
+    this.message(r, "assistant", discardedTools ? out.body + "\n\nツール呼び出しを破棄しました。" : out.body);
     this.db.put("stage", {
       id: r.id + "/" + r.stage,
       prompt: r.prompt,
@@ -403,20 +410,15 @@ export class Engine {
       });
     };
     const names = new Set(this.mem.list().map((f) => f.name));
-    for (const folder of [
-      "canonical",
-      "inbox",
-      "archive",
-      "curator",
-      "curator/references",
-      "curator/reports",
-    ]) {
+    for (const folder of memoryFolders) {
       try {
         for (const name of await sp.names(folder, (name) =>
           issues.push({ name, reason: "INVALID_PATH" }),
         ))
           names.add(name);
       } catch (e) {
+        if (folder === "canonical" && e instanceof Fault && e.code === "SP_404")
+          return [{ name: folder, reason: "INIT_MEMORY_FOLDERS" }];
         issue(folder, e);
       }
     }

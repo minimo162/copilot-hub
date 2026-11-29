@@ -9,7 +9,7 @@ import { resolve, dirname, relative, join, isAbsolute, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { spawn } from "node:child_process";
 import { serve } from "@hono/node-server";
-import { CDP } from "./cdp/client";
+import { openWorkspace } from "./cdp/edge";
 import { Store } from "./db/store";
 import { Library } from "./memory/library";
 import { Engine } from "./queue/engine";
@@ -87,9 +87,12 @@ const server = serve(
   },
   async () => {
     writeFileSync(join(folder, "instance-origin"), origin);
-    engine.start();
+
     console.log("copilot-hub " + origin);
-    if (env.COPILOT_HUB_NO_BROWSER === "1") return;
+    if (env.COPILOT_HUB_NO_BROWSER === "1") {
+      engine.start();
+      return;
+    }
     if (!edge) {
       console.error("Edge executable unavailable");
       server.close();
@@ -102,40 +105,14 @@ const server = serve(
       windowsHide: true,
     }).unref();
     const s = engine.settings();
-    if (s.automation) {
-      const flags = [
-        "--user-data-dir=" +
-          join(env.LOCALAPPDATA!, "copilot-hub", "edge-profile"),
-        "--remote-debugging-address=127.0.0.1",
-        "--remote-debugging-port=" + s.cdpPort,
-        "--disable-backgrounding-occluded-windows",
-        "--disable-renderer-backgrounding",
-        "--disable-background-timer-throttling",
-        "--new-window",
-      ];
-      let targets: Awaited<ReturnType<typeof CDP.targets>> = [];
+    if (s.automation || s.site) {
       try {
-        targets = await CDP.targets(s);
-      } catch (e) {
-        if (
-          (e as { cause?: { code?: string } }).cause?.code !== "ECONNREFUSED"
-        ) {
-          console.error("専用 Edge の接続状態を確認してください。");
-          return;
-        }
-      }
-      for (const url of new Set([s.copilotUrl, s.site].filter(Boolean))) {
-        const matches = CDP.matches(targets, url);
-        if (matches.length > 1)
-          console.error("専用 Edge の重複タブを閉じてください。 " + url);
-        if (matches.length) continue;
-        spawn(edge, [...flags, url], {
-          detached: true,
-          windowsHide: true,
-          stdio: "ignore",
-        }).unref();
+        await openWorkspace(edge, s);
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : "CDP_OFFLINE");
       }
     }
+    engine.start();
   },
 );
 server.on("error", (e) => {

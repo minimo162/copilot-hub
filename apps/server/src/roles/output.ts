@@ -7,25 +7,23 @@ export function validate(
   id: string,
   allowed: string[],
 ) {
-  const data =
-    json && json.length <= 64000
-      ? envelope.safeParse(
-          (() => {
-            try {
-              return JSON.parse(json);
-            } catch {
-              return null;
-            }
-          })(),
-        )
-      : null;
+  let payload;
+  if (json && json.length <= 64000) {
+    try {
+      payload = JSON.parse(json);
+    } catch {
+      // An invalid terminal block has no executable actions.
+    }
+  }
+  const data = envelope.safeParse(payload);
   const actions =
     data?.success &&
     data.data.run === id &&
     data.data.tool_calls.every((t) => allowed.includes(t.name))
       ? data.data
       : undefined;
-  return { body: body.trim(), actions };
+  const discardedTools = !actions && Array.isArray(payload?.tool_calls) && payload.tool_calls.length > 0;
+  return { body: body.trim(), actions, discardedTools };
 }
 export function fromText(text: string, id: string, allowed: string[]) {
   const lines = text.trimEnd().replace(/\r\n?/g, "\n").split("\n");

@@ -10,6 +10,9 @@ const labels: Record<string, string> = {
   waiting_remote: "共有先の処理待ち",
   DUPLICATE_TABS: "専用 Edge の重複タブを閉じてから再開してください。",
   TARGET_MISMATCH: "専用 Edge で登録したサイトを開いてください。",
+  CDP_PROFILE_MISMATCH: "CDP ポートが専用 Edge と一致しません。専用ウィンドウを閉じ、ポートを確認して再起動してください。",
+  COPILOT_NOT_READY: "専用 Edge でログインを完了し、入力欄が表示されてから再開してください。",
+  COPILOT_LIMIT: "Copilot の利用制限が表示されました。画面の案内に従ってください。",
   CDP_OFFLINE: "専用 Edge を起動して再接続してください。",
   ACCOUNT_MISMATCH:
     "専用 Edge のサインイン先と設定のアカウントを確認してください。",
@@ -36,6 +39,12 @@ const labels: Record<string, string> = {
   WORK_MODE_REQUIRED: "専用 Edge で Copilot の職場モードを選択してください。",
   LOCAL_FILE_FAILED: "ファイルの保存先とアクセス権を確認してください。",
   LOCAL_READ_FAILED: "ファイルを読み込めません。アクセス権を確認してください。",
+  INIT_MEMORY_FOLDERS: "記憶フォルダーを初期化してください。",
+  SP_404: "SharePoint の対象が見つかりません。サイトと保存先を確認してください。",
+  RETRY_AFTER: "SharePoint が混み合っています。しばらく待ってください。",
+  COPILOT_UNAVAILABLE: "Copilot が応答できません。専用 Edge の表示を確認してください。",
+  NEW_CHAT_UNCONFIRMED: "新しい会話を確認できません。専用 Edge のチャットを確認してください。",
+  RESPONSE_TIMEOUT: "回答の完了を確認できません。専用 Edge で回答を確認してください。",
   SP_FORBIDDEN: "共有先のアクセス権を確認してください。",
   APPROVAL_CHANGED: "最新の承認内容とアカウントを確認してください。",
 };

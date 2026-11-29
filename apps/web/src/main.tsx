@@ -30,6 +30,7 @@ type Snap = {
   runs: Omit<Run, "prompt">[];
   approvals: Approval[];
 };
+type FolderResult = { root: string; created: string[]; existing: string[] };
 type Tree = { files: Omit<FileEntry, "text">[]; proposals: Proposal[] };
 type Sync = {
   status: string;
@@ -61,6 +62,7 @@ function App() {
     [settings, configure] = useState<Settings>(),
     [file, openFile] = useState<FileEntry & { hash: string }>(),
     [edit, editText] = useState(""),
+    [folders, setFolders] = useState<FolderResult>(),
     [loading, load] = useState(false);
   useEffect(() => (ready ? trackActivity(error) : undefined), [ready]);
   const current = useRef(id);
@@ -393,7 +395,7 @@ function App() {
           disabled={!ready}
           onClick={() =>
             void api<Settings>("/settings")
-              .then(configure)
+              .then((value) => { setFolders(undefined); configure(value); })
               .catch((e) => error(e.message))
           }
         >
@@ -448,6 +450,7 @@ function App() {
             active?.version,
             ...snap.approvals.map((a) => a.id + a.version + a.status),
           ].join("/")}
+          demoReady={!!health?.demoReady}
           busy={!!active || !ready}
           send={send}
           cancel={() => {
@@ -540,6 +543,7 @@ function App() {
                     "account",
                     "site",
                     "library",
+                    "baseFolder",
                     "copilotUrl",
                     "cdpPort",
                   ] as const
@@ -550,24 +554,48 @@ function App() {
                         "職場アカウント",
                         "SharePoint サイト URL",
                         "記憶ライブラリ",
+                        "基点フォルダー（例 General/copilot-hub-memory、空欄は直下）",
                         "Copilot URL",
                         "CDP ポート",
                       ][i]
                     }
                     <input
+                      placeholder={k === "baseFolder" ? "General/copilot-hub-memory" : undefined}
                       value={settings[k]}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setFolders(undefined);
                         configure({
                           ...settings,
                           [k]:
                             k === "cdpPort"
                               ? Number(e.target.value)
                               : e.target.value,
-                        })
-                      }
+                        });
+                      }}
                     />
                   </label>
                 ))}
+                <button type="button" disabled={loading || !settings.site || !settings.account}
+                  onClick={async () => {
+                    load(true);
+                    setFolders(undefined);
+                    try {
+                      const result = await perform(async () => {
+                        configure(await api<Settings>("/settings", settings, "PATCH"));
+                        return api<FolderResult>("/sync/init-folders", {});
+                      });
+                      setFolders(result);
+                    } catch {
+                      // perform displays the API error in this dialog.
+                    } finally {
+                      load(false);
+                    }
+                  }}>設定を保存して記憶フォルダーを初期化</button>
+                {folders && <div role="status">
+                  <p>初期化済み {folders.root}</p>
+                  <p>今回作成（{folders.created.length} 件） {folders.created.join("、")}</p>
+                  <p>既存（{folders.existing.length} 件） {folders.existing.join("、")}</p>
+                </div>}
                 <label>
                   <input
                     type="checkbox"
@@ -576,7 +604,7 @@ function App() {
                       configure({ ...settings, automation: e.target.checked })
                     }
                   />{" "}
-                  Edge 自動操作を有効化（保存後に再起動）
+                  Copilot の Edge 自動操作を有効化（保存後に再起動）
                 </label>
               </>
             ) : (

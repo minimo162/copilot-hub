@@ -123,8 +123,9 @@ export function application(
       session(c)
         ? {
             ok: true,
+            demoReady: !!(engine.settings().site && engine.settings().account.trim()),
             device: db.get<{ name: string }>("meta", "device")?.name,
-            target: engine.settings().automation
+            target: (engine.settings().automation || engine.settings().site)
               ? "127.0.0.1:" + engine.settings().cdpPort
               : "",
             cdp: engine.connection,
@@ -327,6 +328,15 @@ export function application(
       pending: mem.list().filter((f) => f.dirty || !f.etag).length,
     }),
   );
+  api.post("/sync/init-folders", async (c) => {
+    if (engine.busy) throw new Fault("QUEUE_BUSY");
+    engine.busy = true;
+    try {
+      return c.json(await engine.connected((sp) => sp.initFolders()));
+    } finally {
+      engine.busy = false;
+    }
+  });
   api.post("/sync", (c) => {
     const s = engine.syncState();
     return c.json(
@@ -354,8 +364,9 @@ export function application(
   });
   api.get("/settings", (c) => c.json(engine.settings()));
   api.patch("/settings", async (c) => {
-    const patch = z.record(z.string(), z.unknown()).parse(await c.req.json()),
-      s = settingsSchema.parse({ ...engine.settings(), ...patch });
+    const patch = z.record(z.string(), z.unknown()).parse(await c.req.json());
+    if (typeof patch.baseFolder === "string") patch.baseFolder = patch.baseFolder.replace(/^\/+|\/+$/g, "");
+    const s = settingsSchema.parse({ ...engine.settings(), ...patch });
     if (engine.busy) throw new Fault("QUEUE_BUSY");
     const old = engine.settings();
     const hasSynced =
@@ -363,9 +374,8 @@ export function application(
       mem.list().some((f) => f.etag) ||
       db.all("conflict").length;
     if (
-      old.site &&
-      (s.account !== old.account ||
-        (hasSynced && (s.site !== old.site || s.library !== old.library)))
+      (s.account !== old.account && (hasSynced || db.all("approval").length)) ||
+      (old.site && hasSynced && (s.site !== old.site || s.library !== old.library || s.baseFolder !== old.baseFolder))
     )
       throw new Fault("USE_SEPARATE_DATA_DIRECTORY");
     return c.json(engine.setSettings(s));

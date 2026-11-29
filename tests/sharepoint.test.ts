@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import { settingsSchema } from "@hub/contracts";
 import { SP } from "../apps/server/src/cdp/sharepoint";
+import { Fault } from "../apps/server/src/db/store";
 import type { CDP } from "../apps/server/src/cdp/client";
 const s = settingsSchema.parse({
   site: "https://tenant.example.invalid/sites/work",
@@ -137,4 +138,45 @@ test("unsupported filenames are reported without hiding later files", async () =
     "inbox/a?.md",
     "inbox/../outside.md",
   ]);
+});
+
+test("initialization resumes a partially created team folder and never recreates existing folders", async () => {
+  const { sp } = harness(() => assert.fail("unexpected browser call"));
+  sp.s = settingsSchema.parse({ ...s, baseFolder: "General/試験 O'Brien" });
+  const library = "/sites/work/Shared Documents";
+  const existing = new Set([library, library + "/General"]);
+  let fail = true;
+  const created: string[] = [];
+  sp.request = async (path, method = "GET") => {
+    const match = /decodedUrl='(.*?)'\)/.exec(path)!;
+    const folder = decodeURIComponent(match[1]).replaceAll("''", "'");
+    if (method === "POST") {
+      assert.ok(path.startsWith("web/Folders/AddUsingPath("));
+      assert.ok(existing.has(folder.slice(0, folder.lastIndexOf("/"))));
+      assert.ok(!existing.has(folder));
+      if (fail && folder.endsWith("/archive")) throw new Fault("SP_FORBIDDEN");
+      existing.add(folder);
+      created.push(folder);
+    } else if (!existing.has(folder) && folder.endsWith("/inbox")) throw new Fault("SP_404", 404);
+    if (method === "GET") assert.ok(path.endsWith("?$select=Exists,Name"));
+    return { status: 200, text: JSON.stringify({ Exists: existing.has(folder) }) };
+  };
+  await assert.rejects(sp.initFolders(), /SP_FORBIDDEN/);
+  fail = false;
+  const { root, created: resumed, existing: reused } = await sp.initFolders();
+  assert.equal(root, library + "/General/試験 O'Brien");
+  assert.equal(sp.path("canonical/CONTEXT.md"), root + "/canonical/CONTEXT.md");
+  assert.deepEqual(resumed, ["archive", "curator", "curator/references", "curator/reports"].map(n => root + "/" + n));
+  assert.deepEqual(reused, [library + "/General", root, root + "/canonical", root + "/inbox"]);
+  assert.deepEqual((await sp.initFolders()).created, []);
+  assert.equal(created.length, 7);
+});
+test("existing settings default to their saved library root and reject malformed subpaths", () => {
+  const old = settingsSchema.parse({library: "agent-memory"});
+  assert.equal(old.baseFolder, "");
+  assert.equal(old.library, "agent-memory");
+  assert.equal(settingsSchema.parse({}).library, "Shared Documents");
+  for (const path of ["/General", "a//b", "..", "a/../b", "a/%2e%2e", "a\\b", "a/"]) {
+    assert.equal(settingsSchema.safeParse({baseFolder: path}).success, false, path);
+  }
 });

@@ -130,7 +130,7 @@ export class ToolQueue {
             Unknown: "needs_attention",
           } as Record<string, string>
         )[row.Status];
-        a.result = String(row.ResultJson ?? row.ErrorCode ?? "").slice(
+        a.result = String(row.ResultJson || row.ErrorCode || "").slice(
           0,
           64000,
         );

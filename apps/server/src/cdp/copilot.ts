@@ -5,6 +5,8 @@ import { setTimeout as delay } from "node:timers/promises";
 export type Selectors = Record<string, string[]>;
 interface View {
   error?: string;
+  pending?: string;
+  banner?: string;
   user?: string;
   userMatches?: boolean;
   answerText?: string;
@@ -13,18 +15,23 @@ interface View {
   input?: string;
   stop?: boolean;
   ready?: boolean;
+  copyReady?: boolean;
   count?: number;
 }
-function inspect(
+export function inspectCopilot(
   selectors: Selectors,
-  origin: string,
+  targetUrl: string,
   account: string,
   action: string,
   prompt: string,
 ): View {
-  if (location.origin !== origin) return { error: "TARGET_MISMATCH" };
+  const target = new URL(targetUrl);
+  const path = target.pathname.replace(/\/$/, "");
+  if (location.origin !== target.origin ||
+      !(location.pathname === path || location.pathname.startsWith(path + "/")))
+    return { error: "TARGET_MISMATCH" };
   function nodes(key: string) {
-    for (const sel of selectors[key]) {
+    for (const sel of selectors[key] ?? []) {
       const matches = Array.from(
         document.querySelectorAll<HTMLElement>(sel),
       ).filter((e) => e.getClientRects().length);
@@ -37,22 +44,40 @@ function inspect(
     if (els.length > 1) throw Error("AMBIGUOUS_SELECTOR");
     return els[0];
   }
+  const loading = action === "loading";
+  if (loading) {
+    if (document.readyState === "loading" || !nodes("input").length)
+      return { ready: false, pending: "COPILOT_NOT_READY" };
+    if (["input", "account", "mode", "newChat"].some(key => nodes(key).length > 1))
+      return { ready: false, pending: "AMBIGUOUS_SELECTOR" };
+  }
   const identity = one("account");
   const emails =
     (
       identity?.getAttribute("data-account-email") ??
+      identity?.getAttribute("title")?.match(/\S+@\S+/)?.[0] ??
       identity?.getAttribute("aria-label") ??
       identity?.innerText ??
       ""
     ).match(/[^\s<>()「」、,;:]+@[^\s<>()「」、,;:]+/g) ?? [];
+  if (loading && !emails.length) return { ready: false, pending: "ACCOUNT_MISMATCH" };
   if (emails.length !== 1 || emails[0].toLowerCase() !== account.toLowerCase())
     return { error: "ACCOUNT_MISMATCH" };
-  if (one("throttled") || one("errorBanner"))
-    return { error: "COPILOT_UNAVAILABLE" };
-  if (!one("mode")) return { error: "WORK_MODE_REQUIRED" };
+  const messageSelector = [...(selectors.answer ?? []), ...(selectors.user ?? [])].join(",");
+  const outsideMessage = (el: HTMLElement) =>
+    !messageSelector || (!el.closest(messageSelector) && !el.querySelector(messageSelector));
+  const alerts = Array.from(document.querySelectorAll<HTMLElement>('[role="alert"]'))
+    .filter((el) => el.getClientRects().length && outsideMessage(el)).map((el) => el.innerText).join(" ");
+  const banner = nodes("throttled").some(outsideMessage) || /利用制限|使用上限|rate limit|usage limit/i.test(alerts)
+    ? "COPILOT_LIMIT"
+    : nodes("errorBanner").some(outsideMessage) || /問題が発生|something went wrong/i.test(alerts)
+      ? "COPILOT_UNAVAILABLE" : undefined;
+  if (banner && action !== "response" && action !== "stop") return { error: banner };
+  if (!one("mode")) return loading ? { ready: false, pending: "WORK_MODE_REQUIRED" } : { error: "WORK_MODE_REQUIRED" };
   const input = one("input"),
-    value =
-      input instanceof HTMLTextAreaElement ? input.value : input?.innerText;
+    value = input instanceof HTMLTextAreaElement ? input.value : input?.innerText,
+    normalized = value?.replace(/[\u200B\uFEFF]/g, "").trim();
+  if (loading) return { ready: !!input };
   if (action === "new") {
     const b = one("newChat");
     if (!b) return { error: "UNKNOWN_DOM" };
@@ -60,7 +85,7 @@ function inspect(
     return {};
   }
   if (action === "focus") {
-    if (!input || value) return { error: "INPUT_NOT_EMPTY" };
+    if (!input || normalized) return { error: "INPUT_NOT_EMPTY" };
     input.focus();
   }
   const send = one("send"),
@@ -70,11 +95,7 @@ function inspect(
     const clean = (v: string) => v.replace(/\s+/g, " ").trim();
     const a = clean(text),
       b = clean(prompt);
-    return (
-      a.length === b.length &&
-      a.slice(0, 80) === b.slice(0, 80) &&
-      a.slice(-80) === b.slice(-80)
-    );
+    return a === b;
   }
   if (action === "send") {
     if (nodes("user").length || nodes("answer").length)
@@ -97,15 +118,19 @@ function inspect(
     user = users.at(-1),
     answer = nodes("answer").at(-1);
   return {
-    input: value,
+    input: normalized,
+    banner,
     conversation:
       one("conversation")?.getAttribute("data-conversation-id") ??
       new URL(location.href).searchParams.get("conversationId") ??
-      location.pathname.match(/\/chat\/([a-zA-Z0-9_-]{8,})(?:\/|$)/)?.[1] ??
+      new URL(location.href).searchParams.get("threadId") ??
+      location.pathname.match(/\/chat\/(?:conversation\/)?([0-9a-f-]{16,})(?:\/|$)/i)?.[1] ??
       "",
     user: user?.innerText,
     userMatches: matchesPrompt(user?.innerText),
     answerText: answer?.innerText,
+    copyReady: !!answer && nodes("copy").some((button) =>
+      answer.contains(button) || (!!answer.parentElement && answer.parentElement.contains(button))),
     count: users.length,
     answer:
       user &&
@@ -135,9 +160,9 @@ export async function chat(
     hooks.connected();
     const view = async (action = "read") => {
       const v = await tab.call<View>(
-        inspect,
+        inspectCopilot,
         selectors,
-        new URL(s.copilotUrl).origin,
+        s.copilotUrl,
         s.account,
         action,
         prompt,
@@ -146,6 +171,13 @@ export async function chat(
       return v;
     };
     if (hooks.cancel()) throw new Fault("CANCELLED");
+    for (let attempt = 0; ; attempt++) {
+      const state = await view("loading");
+      if (state.ready) break;
+      if (hooks.cancel()) throw new Fault("CANCELLED");
+      if (attempt >= 19) throw new Fault(state.pending ?? "COPILOT_NOT_READY");
+      await delay(500);
+    }
     await view("new");
     let fresh = false;
     for (let i = 0; i < 25; i++) {
@@ -170,14 +202,16 @@ export async function chat(
       previousText = "",
       sawStop = false,
       stable = 0;
+    let banner: string | undefined;
     for (let i = 0; i < 900; i++) {
       await delay(400);
-      const v = await view();
+      const v = await view("response");
+      if (v.banner) banner = v.banner;
       if (hooks.cancel()) {
         await view("stop");
         for (let i = 0; i < 10; i++) {
           await delay(300);
-          if (!(await view()).stop) throw new Fault("CANCELLED");
+          if (!(await view("response")).stop) throw new Fault("CANCELLED");
         }
         throw new Fault("STOP_UNCONFIRMED");
       }
@@ -187,26 +221,26 @@ export async function chat(
       if (
         v.count !== 1 ||
         !v.userMatches ||
-        (conversation && conversation !== v.conversation)
+        (conversation && v.conversation && conversation !== v.conversation)
       )
         throw new Fault("CONVERSATION_MISMATCH");
-      conversation = v.conversation ?? "";
+      if (v.conversation) conversation = v.conversation;
       if (!v.answer) continue;
       if (previous !== v.answer) {
         previous = v.answer;
         hooks.snapshot(previous);
       }
       stable =
-        sawStop &&
+        (sawStop || v.copyReady) &&
         !v.stop &&
         v.answerText?.trim() &&
         v.answerText === previousText
           ? stable + 1
           : 0;
       previousText = v.answerText ?? "";
-      if (conversation && stable >= 3) return { html: previous, conversation };
+      if (stable >= (sawStop ? 3 : 8)) return { html: previous, conversation };
     }
-    throw new Fault("RESPONSE_TIMEOUT");
+    throw new Fault(banner ?? "RESPONSE_TIMEOUT");
   } finally {
     tab.close();
   }

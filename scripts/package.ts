@@ -18,6 +18,7 @@ if (
   !process.version.startsWith("v24.")
 )
   throw Error("Windows x64 Node.js 24 required");
+const { version } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
 async function download(url: string) {
   const r = await fetch(url, { signal: AbortSignal.timeout(30000) });
   if (!r.ok) throw Error("Download failed " + r.status);
@@ -97,7 +98,7 @@ await writeFile(
   JSON.stringify(
     {
       app: "copilot-hub",
-      version: "0.1.0",
+      version,
       schema: 1,
       node: process.version,
       nodeSha256: sha,
@@ -128,6 +129,8 @@ for (const name of [
   ...noticeFiles.map((n) => "LICENSES/" + n),
 ])
   zip["copilot-hub/" + name] = await readFile(join(out, name));
-const path = join(release, "copilot-hub-v0.1.0-win-x64.zip");
+for (const doc of ["README.md", "docs/setup-guide.md", "docs/design.md", "flows/setup.md", "flows/queue.md"])
+  zip["copilot-hub/" + doc] = await readFile(join(root, doc));
+const path = join(release, "copilot-hub-v" + version + "-win-x64.zip");
 await writeFile(path, zipSync(zip, { level: 6 }));
 console.log(relative(root, path));

@@ -4,6 +4,7 @@ import { label } from "../runtime/labels";
 import { roles } from "../chat/Conversation";
 import { DiffCard, type Act } from "../panes/Cards";
 export interface Health {
+  demoReady: boolean;
   cdp: string;
   target: string;
   queue: number;

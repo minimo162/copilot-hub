@@ -1,6 +1,22 @@
 import type { Settings } from "@hub/contracts";
 import { Fault } from "../db/store";
 import { setTimeout as delay } from "node:timers/promises";
+import { join, win32 } from "node:path";
+
+export function profileDir() {
+  return join(process.env.LOCALAPPDATA!, "copilot-hub", "edge-profile");
+}
+
+export function ownsProfile(args: unknown, dir: string, port: number) {
+  if (!Array.isArray(args) || !args.every((v) => typeof v === "string")) return false;
+  const flag = (name: string) => {
+    const values = args.filter((v: string) => v.startsWith(name + "="));
+    return values.length === 1 ? values[0].slice(name.length + 1) : "";
+  };
+  return win32.normalize(flag("--user-data-dir")).toLowerCase() === win32.normalize(dir).toLowerCase() &&
+    flag("--remote-debugging-port") === String(port) &&
+    flag("--remote-debugging-address") === "127.0.0.1";
+}
 interface Target {
   type: string;
   url: string;
@@ -27,6 +43,26 @@ export class CDP {
     };
   }
   static async targets(s: Settings): Promise<Target[]> {
+    const base = "127.0.0.1:" + s.cdpPort;
+    let browser: CDP | undefined;
+    try {
+      const version = await fetch("http://" + base + "/json/version", {
+        redirect: "error", signal: AbortSignal.timeout(3000),
+      });
+      if (!version.ok) throw new Fault("CDP_PROFILE_MISMATCH");
+      const info = await version.json();
+      browser = await this.socket(info.webSocketDebuggerUrl, base, "browser");
+      const result = await browser.command("Browser.getBrowserCommandLine");
+      if (!ownsProfile(result.arguments, profileDir(), s.cdpPort))
+        throw new Fault("CDP_PROFILE_MISMATCH");
+    } catch (error) {
+      const cause = (error as { cause?: NodeJS.ErrnoException })?.cause;
+      if (cause?.code === "ECONNREFUSED")
+        throw Object.assign(new Fault("CDP_OFFLINE", 503), { cause });
+      throw new Fault("CDP_PROFILE_MISMATCH");
+    } finally {
+      browser?.close();
+    }
     const response = await fetch(
       "http://127.0.0.1:" + s.cdpPort + "/json/list",
       {
@@ -39,14 +75,14 @@ export class CDP {
   }
   static matches(list: Target[], url: string) {
     const target = new URL(url);
+    const path = target.pathname.replace(/\/$/, "");
     return list.filter((t) => {
       if (t.type !== "page") return false;
       try {
         const u = new URL(t.url);
         return (
           u.origin === target.origin &&
-          (u.pathname === target.pathname ||
-            u.pathname.startsWith(target.pathname.replace(/\/$/, "") + "/"))
+          (u.pathname === path || u.pathname.startsWith(path + "/"))
         );
       } catch {
         return false;
@@ -59,8 +95,12 @@ export class CDP {
     const matches = this.matches(await this.targets(s), url);
     if (matches.length > 1) throw new Fault("DUPLICATE_TABS");
     if (matches.length !== 1) throw new Fault("TARGET_MISMATCH");
-    const socket = new URL(matches[0].webSocketDebuggerUrl);
-    if (socket.protocol !== "ws:" || socket.host !== base)
+    return this.socket(matches[0].webSocketDebuggerUrl, base, "page");
+  }
+  private static async socket(raw: string, base: string, kind: "page" | "browser") {
+    const socket = new URL(raw);
+    if (socket.protocol !== "ws:" || socket.host !== base || socket.username || socket.password ||
+      socket.search || socket.hash || !new RegExp("^/devtools/" + kind + "/[a-zA-Z0-9_-]+$").test(socket.pathname))
       throw new Fault("TARGET_MISMATCH");
     const ws = new WebSocket(socket);
     try {

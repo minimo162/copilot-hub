@@ -23,7 +23,7 @@ async function siteRequest(
   if (
     location.origin !== base.origin ||
     !(
-      location.pathname === base.pathname ||
+      location.pathname === base.pathname.replace(/\/$/, "") ||
       location.pathname.startsWith(base.pathname.replace(/\/$/, "") + "/")
     )
   )
@@ -115,6 +115,9 @@ const quote = (s: string) =>
   "'" +
   encodeURIComponent(s.replaceAll("'", "''")).replaceAll("'", "%27") +
   "'";
+export const memoryFolders = [
+  "canonical", "inbox", "archive", "curator", "curator/references", "curator/reports",
+] as const;
 export class SP {
   constructor(
     public tab: CDP,
@@ -163,12 +166,52 @@ export class SP {
     }
     throw new Fault("AUTH_REQUIRED", 401);
   }
-  root() {
+  libraryRoot() {
     return (
       decodeURIComponent(new URL(this.s.site).pathname).replace(/\/$/, "") +
       "/" +
       this.s.library
     );
+  }
+  root() {
+    return [this.libraryRoot(), this.s.baseFolder].filter(Boolean).join("/");
+  }
+  async initFolders() {
+    const folder = (path: string) =>
+      "web/GetFolderByServerRelativePath(decodedUrl=" + quote(path) + ")";
+    const exists = async (path: string) => {
+      try {
+        const result = await this.request(folder(path) + "?$select=Exists,Name");
+        return JSON.parse(result.text).Exists === true;
+      } catch (error) {
+        if (error instanceof Fault && error.code === "SP_404") return false;
+        throw error;
+      }
+    };
+    let parent = this.libraryRoot();
+    if (!(await exists(parent))) throw new Fault("SP_404", 404);
+    const created: string[] = [], existing: string[] = [];
+    const paths: string[] = [];
+    for (const part of this.s.baseFolder.split("/").filter(Boolean)) {
+      parent += "/" + part;
+      paths.push(parent);
+    }
+    paths.push(...memoryFolders.map((name) => this.root() + "/" + name));
+    for (const path of paths) {
+      if (await exists(path)) {
+        existing.push(path);
+        continue;
+      }
+      try {
+        await this.request("web/Folders/AddUsingPath(decodedUrl=" + quote(path) + ")", "POST");
+        created.push(path);
+      } catch (error) {
+        if (!(error instanceof Fault && ["SP_409", "SP_500"].includes(error.code))) throw error;
+        if (!(await exists(path))) throw error;
+        existing.push(path);
+      }
+    }
+    return { root: this.root(), created, existing };
   }
   path(name: string) {
     if (!allowedName(name)) throw new Fault("INVALID_PATH");

@@ -1,27 +1,80 @@
 {
-  "version": 1,
+  "version": 2,
   "language": "ja",
   "verifiedAt": null,
   "minSendIntervalMs": 3000,
-  "input": ["[role=\"textbox\"][contenteditable=\"true\"]", "textarea"],
+  "input": [
+    "#m365-chat-editor-target-element",
+    "[data-lexical-editor=\"true\"][contenteditable]",
+    "[role=\"combobox\"][contenteditable=\"true\"]",
+    "[role=\"textbox\"][contenteditable=\"true\"]",
+    "textarea"
+  ],
   "send": [
+    "button.fai-SendButton:not(:has(.fai-SendButton__stopBackground))",
+    "button[type=\"submit\"][aria-label=\"Send\"]",
+    "button[title=\"送信\"]",
     "button[aria-label=\"送信\"]",
     "button[data-testid=\"send-button\"]"
   ],
   "stop": [
+    "button:has(.fai-SendButton__stopBackground)",
+    "button[data-testid=\"stopGeneratingButton\"]",
+    "button[data-testid=\"stop-button\"]",
+    "button[aria-label*=\"Stop generating\" i]",
     "button[aria-label=\"生成を停止\"]",
     "button[aria-label=\"応答を停止\"]"
   ],
-  "answer": ["[data-message-author-role=\"assistant\"]"],
-  "user": ["[data-message-author-role=\"user\"]"],
+  "answer": [
+    "[data-message-author-role=\"assistant\"] [data-content-element]",
+    "[data-testid=\"markdown-reply\"]",
+    "[data-testid=\"response-content\"]",
+    "[data-content=\"ai-message\"]",
+    ".fai-Response",
+    "[data-message-author-role=\"assistant\"]"
+  ],
+  "user": [
+    "[data-content=\"user-message\"]",
+    "[data-author=\"user\"]",
+    ".fai-UserMessage",
+    "[data-message-author-role=\"user\"]"
+  ],
   "newChat": [
+    "a.fai-CopilotNavItem[href=\"/chat\"]",
+    "a[aria-label=\"New chat\"]",
+    "button[aria-label=\"New chat\"]",
     "button[aria-label=\"新しいチャット\"]",
     "a[aria-label=\"新しいチャット\"]"
   ],
-  "mode": ["[aria-selected=\"true\"][data-mode=\"work\"]"],
-  "account": ["[data-account-email]", "button[aria-label*=\"@\"]"],
-  "conversation": ["[data-conversation-id]"],
-  "errorBanner": ["[data-testid=\"error-banner\"]"],
-  "throttled": ["[data-testid=\"throttled\"]"],
-  "citation": ["[data-testid=\"citation\"]"]
+  "mode": [
+    "[role=\"tab\"][aria-selected=\"true\"][aria-label=\"職場\"]",
+    "[role=\"tab\"][aria-selected=\"true\"][aria-label=\"Work\"]",
+    "button[aria-pressed=\"true\"][aria-label=\"職場\"]",
+    "[aria-selected=\"true\"][data-mode=\"work\"]"
+  ],
+  "account": [
+    "#mectrl_main_trigger[aria-label*=\"@\"]",
+    "button[title*=\"@\"][aria-haspopup=\"menu\"]",
+    "[data-account-email]",
+    "button[aria-label*=\"@\"]"
+  ],
+  "conversation": [
+    "[data-conversation-id]"
+  ],
+  "errorBanner": [
+    "[role=\"alert\"][data-testid*=\"error\" i]",
+    "[data-testid=\"error-banner\"]"
+  ],
+  "throttled": [
+    "[role=\"alert\"][data-testid*=\"limit\" i]",
+    "[data-testid=\"throttled\"]"
+  ],
+  "citation": [
+    "[data-testid=\"citation\"]"
+  ],
+  "copy": [
+    "button[aria-label=\"応答をコピー\"]",
+    "button[aria-label=\"Copy response\" i]",
+    "button[data-testid=\"copy-response-button\"]"
+  ]
 }

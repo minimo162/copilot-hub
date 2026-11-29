@@ -1,17 +1,17 @@
 # copilot-hub 全体設計書
 
-Windows PC で、本人がログインした Microsoft 365 Copilot に独自のチャット画面から依頼する。会話ごとに「どの記憶を使ったか」「誰が何をレビューしたか」「何をどこへ送るか」を追跡できる。初期の配布単位は **1 人・1 端末・1 テナント**。各利用者には個別の記憶領域とツール接続を割り当てる。
+Windows PC で、本人がログインした Microsoft 365 Copilot に独自のチャット画面から依頼する。会話ごとに「どの記憶を使ったか」「誰が何をレビューしたか」「何をどこへ送るか」を追跡できる。初期の配布単位は **1 人・1 端末・1 テナント**。端末の DB とツール接続は本人単位。チームで共有する記憶は既存の SharePoint ライブラリ配下に配置できる。
 
 ## 1. 実行構成
 
 ```text
-Edge のローカル UI ── 同一オリジンの HTTP / SSE ── Node.js サーバー
+通常の Edge のローカル UI ── 同一オリジンの HTTP / SSE ── Node.js サーバー
                                                   ├─ 会話・実行台帳 / Markdown キャッシュ
                                                   └─ 永続キュー（実行枠 1）
-                                                      └─ ローカル CDP
+                                                      └─ 専用 Edge のローカル CDP
                                                           ├─ Copilot タブ → ステージごとの新規会話
                                                           └─ SharePoint タブ → 同一サイト REST
-                                                               ├─ 文書ライブラリ / agent-memory
+                                                               ├─ 文書ライブラリ（既定 Shared Documents）/ 任意の baseFolder
                                                                └─ AgentToolQueue
                                                                     ↓ 項目作成トリガー
                                                                Power Automate → Teams / Outlook / SharePoint
@@ -22,8 +22,8 @@ Edge のローカル UI ── 同一オリジンの HTTP / SSE ── Node.js �
 
 | 層 | 採用技術と責務 |
 |---|---|
-| Web | Vite・React・TypeScript。Tailwind CSS と shadcn/ui でペイン、ダイアログ、ツリーを構成。assistant-ui の ExternalStoreRuntime にサーバー由来のメッセージと実行状態を渡す。[公式ランタイム仕様](https://www.assistant-ui.com/docs/runtimes/custom/external-store) |
-| サーバー | Node.js 22 系以降の検証済みパッチに固定。Hono と Node アダプターで静的配信、JSON API、SSE。組み込みの fetch / WebSocket で対象タブを選び、コマンド ID と応答を対応付ける。 |
+| Web | Vite・React・TypeScript。React と CSS でペイン、ダイアログ、ツリーを構成。assistant-ui の ExternalStoreRuntime にサーバー由来のメッセージと実行状態を渡す。[公式ランタイム仕様](https://www.assistant-ui.com/docs/runtimes/custom/external-store) |
+| サーバー | Windows x64 の Node.js 24 系に固定（同梱パッチ版は RELEASE.json に記録）。Hono と Node アダプターで静的配信、JSON API、SSE。組み込みの fetch / WebSocket で対象タブを選び、コマンド ID と応答を対応付ける。 |
 | 契約と永続化 | TypeScript と Zod の共有スキーマで API・イベント・モデル出力を検証。組み込み SQLite が利用できる公式 Node ビルドを選び、会話、ジョブ、承認、同期台帳、イベントをトランザクション保存する。記憶本文は UTF-8 Markdown。 |
 
 **開発ツリー**
@@ -46,11 +46,14 @@ copilot-hub/
 ```text
 copilot-hub/
   start.cmd
-  runtime/node.exe        公式 Windows ZIP から同梱
+  runtime/node.exe        ビルドに使った署名・SHA-256 確認済みの Node.js 24
   server/index.cjs        esbuild で依存を含めて CJS 化
   web/                    Vite の index.html とハッシュ付き assets/
   config/                 セレクタ・ロール・許可ツール定義
   LICENSES/               Node.js と同梱ライブラリのライセンス
+  README.md
+  docs/                   setup-guide.md, design.md
+  flows/                  setup.md, queue.md
   RELEASE.json            アプリ・スキーマ・Node の版
 ```
 
@@ -66,7 +69,7 @@ copilot-hub/
 
 ## 3. 記憶の形式と同期
 
-利用者専用の SharePoint ライブラリを端末の `data/memory/` に対応付ける。既存の `agent-memory` 運用から形式と規則を引き継ぐ。同期はサーバーが担当し、OneDrive 同期クライアントは使用しない。組織のデータは個人 Drive に転送しない。記憶ライブラリと `AgentToolQueue` は既定で「検索結果に表示しない」に設定し、Copilot への記憶の注入はサーバーに一本化する。通常の Copilot からの直接参照も必要な場合だけ、正本を別の検索対象ライブラリへ分離する。
+対象サイト・ライブラリ・任意の `baseFolder` を端末の `data/memory/` に対応付ける。新規設定ではライブラリは `Shared Documents`、基点は空。チーム用の例は `General/copilot-hub-memory`。保存済みのライブラリ名を引き継ぐ。基点はライブラリからの相対パスで、全ファイル操作と列挙に同じルートを使用する。同期後の基点変更には別のデータ領域を使う。チームメンバーは SharePoint の継承権限に従って記憶を閲覧・編集できる。正本の取り込みには差分承認を使う。フォルダー初期化はライブラリの存在を確認し、基点の各階層と以下の六つのフォルダーを親から順に作成する。再実行時は存在するフォルダーを再利用する。
 
 | 領域 | 内容と書き込み権限 |
 |---|---|
@@ -98,12 +101,12 @@ CDP 実行枠は 1。空いた枠には **対話 → ツール照会 → 同期*
 **出力契約。** 利用者向け本文を素の Markdown で返し、機械可読部だけを末尾の単一 JSON コードブロックに置く。
 
 ```json
-{"hub":1,"run":"r9","memory_candidates":[],"tool_calls":[{"name":"teams.post","args":{"channelKey":"finance","text":"確認をお願いします"}}]}
+{"hub":1,"run":"r9","memory_candidates":[],"tool_calls":[{"name":"teams.post","args":{"channelKey":"general","text":"確認をお願いします"}}]}
 ```
 
 生成中は暫定表示だけを行う。完了後、対象回答の最後の内容要素が JSON フェンス由来の `<pre><code>` の場合だけ、その `code.textContent` を JSON として読む。サイズを制限し、Zod で `hub: 1`・配列・要素数・引数を検証し、run ID とロール別許可を照合してから候補と提案を登録する。途中のコード例は本文として扱う。末尾ブロックが欠けたらアクションなしの回答として採用する。不正・別 run のブロックからは何も登録しない。修復依頼は任意。本文には共通の DOM→Markdown 変換器を一つ使い、見出し・リスト・リンク・引用・コード例・末尾ブロックの切り分けを匿名化 DOM fixtures で回帰テストする。
 
-**送信と完了の識別。** `selectors.ja.json` に入力欄・送信・停止・回答・モード・会話識別子と `errorBanner` / `throttled` / `citation` を定義する。role・アクセシブル名、安定属性の順に照合し、複数一致では停止する。会話と回答末尾を記録し、`Input.insertText` で投入した後に入力欄の文字数・先頭・末尾と選択モードを照合する。一致時のみ送信ボタンを一度クリックし、連続送信には config の最小間隔を適用する。新規の本人発言に続く回答を追跡し、停止ボタンの出現と消滅、その後の本文の連続安定を確認する。エラー・制限表示・未知 DOM・タイムアウト・会話不一致で停止する。半自動では本人が依頼をコピーして Copilot に送り、最終回答を貼り付ける。貼付テキストの末尾フェンスを分離した後は同じ検証・承認経路に戻る。
+**送信と完了の識別。** `selectors.ja.json` に入力欄・送信・停止・回答・モード・会話識別子と `errorBanner` / `throttled` / `citation` を定義する。role・アクセシブル名、安定属性の順に照合し、複数一致では停止する。会話と回答末尾を記録し、`Input.insertText` で投入した後に空白を正規化した入力全文と選択モードを照合する。一致時のみ送信ボタンを一度クリックし、連続送信には config の最小間隔を適用する。新規の本人発言に続く回答を追跡し、停止ボタンの出現と消滅、または対象回答のコピー操作の出現を確認し、本文が連続して安定した段階で採用する。入力欄は M365 のエディター ID と Lexical 属性、回答は markdown-reply や応答要素を優先する。クリップボードは読まず、対象回答の DOM とテキストを取得する。エラー・制限表示・未知 DOM・タイムアウト・会話不一致で停止する。半自動では本人が依頼をコピーして Copilot に送り、最終回答を貼り付ける。貼付テキストの末尾フェンスを分離した後は同じ検証・承認経路に戻る。
 
 ## 5. Power Automate のツール実行
 
@@ -111,7 +114,7 @@ CDP 実行枠は 1。空いた枠には **対話 → ツール照会 → 同期*
 
 1. サーバーが提案を検証し、ツール名・実行者・宛先キー・本文または業務項目をカードに表示して凍結する。宛先指定として `ArgsJson` に渡すのは `channelKey` / `recipientKey` のみ。本文などの操作データはツールごとの固定スキーマに従う。本人が承認したときだけ要求・承認時刻・実行キー・内容ハッシュを同じトランザクションに保存する。
 2. SharePoint タブから `AgentToolQueue` に要求を作成する。列は一意の `RequestId`、`Tool`、プレーンテキストの複数行列 `ArgsJson` / `ResultJson`、`PayloadHash`、`ExpiresAt`、`Status`、`ErrorCode`。`PayloadHash` はサーバーが承認済み内容と事後照合するために使う。`ExpiresAt` は承認時刻から 20 分以上先の UTC 時刻とする。通信断・重複キー時は同じキーで行と内容を確認する。
-3. リストは項目レベル権限で本人の項目に限定し、「項目が作成されたとき」のトリガー条件を `Author = 本人` とする。書き込み権限のある本人は直接要求を作成できるため、フローは本人の接続で動き、実行前に作成者・入力・期限（`utcNow()`）を検証する。宛先キーから実 ID への解決と許可リストはフロー内の Switch に固定し、未知キーを拒否する。`sharepoint.createItem` の対象もフロー内の固定 GUID 表にあるリストだけとする。添付は後続フェーズ。
+3. 本人用に限定する場合はリストの権限継承を解除して本人と所有者に制限し、「項目が作成されたとき」のトリガー条件を `Author = 本人` とする。書き込み権限のある本人は直接要求を作成できるため、フローは本人の接続で動き、実行前に作成者・入力・期限（`utcNow()`）を検証する。宛先キーから実 ID への解決と許可リストはフロー内の Switch に固定し、未知キーを拒否する。`sharepoint.createItem` の対象もフロー内の固定 GUID 表にあるリストだけとする。添付は後続フェーズ。
 4. フローの並列度は 1。行を再取得し、`Pending` のときだけ ETag 指定で `Running` に更新して実行する。DLP が「SharePoint に HTTP 要求を送信」を制限する場合は、単一フロー・並列度 1 で状態を再読し「項目の更新」を使う。非冪等操作の自動再試行は無効とし、結果 ID と `Succeeded / Failed / Unknown` を同じ行へ記録する。
 5. UI に「通常 1〜5 分」と表示する。行作成から 20〜30 秒後に初回照会し、以後 30〜60 秒間隔で確認する。15 分で照会をタイムアウトし、`needs_attention` に移す。取消・タイムアウト後も投入済み要求は実行され得る。結果不明時は同じ行や送信先を照合し、再投稿しない。サーバーが確認したフロー最終成功時刻を認証済みの `/health` に表示し、90 日間の未使用による無効化の確認に使う。
 
@@ -126,6 +129,7 @@ API は同一オリジンの `/api/v1` 配下。未認証の `GET /health` は�
 | POST /runs/:id/cancel、POST /runs/:id/manual-response、POST /runs/:id/resume | 取消、最終回答の手動入力、保留の解除。対象ステージ・状態・版を照合し、遠隔結果の再照会には既存の要求 ID を使う。 |
 | GET /memory/tree、GET /memory/file、POST /memory/proposals | ファイルは不透明な ID で指定。編集案は `{fileId,baseHash,proposedText}`。 |
 | POST /memory/proposals/:id/decision | 本人が Diff を確認し `{decision,expectedHash}` を送る。承認時に提案と現行正本の版を再照合する。 |
+| POST /sync/init-folders | 保存済みのサイト、ライブラリ、基点で初期化。実行枠を排他取得し、完了時に root と created・existing のパス一覧を返す。 |
 | POST /sync、GET /sync/status、POST /sync/conflicts/:id/resolve | 同期受付、進捗・競合一覧、競合の採用版選択。解決時は選択した Diff の expectedHash とリモート ETag を照合する。 |
 | POST /approvals/:id/decision | `{decision,expectedHash,version}`。本人・内容・期限・未処理を照合し、一度だけ確定。 |
 | GET /settings、PATCH /settings | 実行・同期設定の取得と検証付き更新。 |
@@ -147,14 +151,15 @@ data: {"v":1,"threadId":"t7","runId":"r9","stage":"review","status":"running"}
 - サーバーは `127.0.0.1` のみに bind する。Host は `127.0.0.1:<port>`、Origin は `http://127.0.0.1:<port>` の完全一致とし、localhost 別名は使わない。Origin を送らない同一オリジンの読み取りは Host とセッションで検証し、更新時は Origin を必須とする。CORS は開放しない。
 - ローカル UI は通常の Edge プロファイルで開く。起動時に一度だけ使えるトークンを URL フラグメントで渡し、数十秒で失効させる。交換時に HttpOnly・SameSite=Strict の短命セッションと CSRF トークンを発行し、直後に `history.replaceState` でフラグメントを消す。UI は `Content-Security-Policy: default-src 'self'` を返し、Markdown のリンクは http(s) のみ許可する。生 HTML・外部画像自動取得・任意のファイル参照は無効とする。
 - 組織が CDP を許可し、当該端末のローカルプロセスを信頼できる環境で使用する。自動操作専用 Edge はループバック CDP 接続を使い、`--user-data-dir="%LOCALAPPDATA%\copilot-hub\edge-profile"` に固定する。このプロファイルでローカル UI を開かない。本人が組織アカウントでのログイン・MFA を完了し、操作前にオリジン・サイト・本人・対象タブを照合する。`Runtime.evaluate` への値の文字列連結は禁止し、固定関数に `Runtime.callFunctionOn` 等で値を渡す。
-- Copilot と SharePoint は専用プロファイルの別ウィンドウに置く。起動時に `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling` を指定し、スリープタブを無効化するか両サイトを除外する。背面・最小化時の完了検知と SharePoint 応答を §8 で確認する。
+- SharePoint はサイト設定だけでも専用タブを開く。Copilot は自動化有効時に同じ専用プロファイルの別タブを開く。既存ポートを発見した場合、ブラウザーの起動引数から専用プロファイル・ポート・ループバックを照合する。重複タブを検出すると操作を止める。専用 Edge は `--enable-automation` により起動引数を照合でき、自動テスト ソフトウェアによる制御を示す情報バーが表示される。`--remote-debugging-address=127.0.0.1 --remote-debugging-port=<設定値> --no-first-run --new-window` と `--disable-features=CalculateNativeWinOcclusion`、`--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling` を指定し、スリープタブを無効化するか両サイトを除外する。背面・最小化時の完了検知と SharePoint 応答を §8 で確認する。
 - 端末データは ZIP 展開先から分離し、`%LOCALAPPDATA%\copilot-hub\data\` に DB と Markdown を保存する。データの実パスが UNC または `%OneDrive%` / `%OneDriveCommercial%` 配下なら起動を拒否する。SQLite は WAL と `busy_timeout` を設定する。本人専用 ACL、端末暗号化、適用される保持期間を適用し、ZIP・診断ログに会話本文・認証情報・プロファイルを含めない。監査には操作 ID・対象・段階・承認版・結果を記録し、退避版の保持期間と個別ライブラリの共有権限を明示する。
-- 型検査 → Vite ビルド → esbuild の Node 向け CJS バンドル → 公式 node.exe の署名・配布元ハッシュ確認 → ZIP 作成。サーバーは `__dirname` 基準の絶対パスで web・config を解決する。ASCII の `start.cmd` で次を実行する。同梱 node.exe が端末のアプリ制御で起動できなければ、必要な組み込み SQLite を備えた端末に導入済みの Node で `server/index.cjs` を起動する。
+- 型検査 → Vite ビルド → esbuild の Node 向け CJS バンドル → 公式 node.exe の署名・配布元ハッシュ確認 → ZIP 作成。サーバーは `__dirname` 基準の絶対パスで web・config を解決する。ASCII の `start.cmd` で次を実行する。同梱 node.exe が端末のアプリ制御で起動できなければ、必要な組み込み SQLite を備えた端末に導入済みの Node.js 24 で `server/index.cjs` を起動する。
 
 ```bat
 @echo off
 cd /d "%~dp0"
 "runtime\node.exe" "server\index.cjs"
+if errorlevel 1 pause
 ```
 
 更新時は停止後に data をバックアップし、新版を展開する。DB 移行失敗時は旧プログラムと更新前データを対で復元し、投入済み要求は RequestId で照合する。二重起動は既存インスタンスへ案内する。セレクタには言語・テスト日・版を記録する。
@@ -173,7 +178,7 @@ cd /d "%~dp0"
 | MVP の実装順 | 受入条件 |
 |---|---|
 | 1　単一ロールの会話 | 新規送信、逐次表示、停止確認、ローカル履歴の復元ができる。切断後の二重送信を防ぐ。 |
-| 2　記憶同期 | inbox 新規作成と正本の Diff 承認が通る。オフライン編集後に 412 を再現し、両版から選べる。記憶ライブラリとキューの検索除外設定を確認する。 |
+| 2　記憶同期 | inbox 新規作成と正本の Diff 承認が通る。オフライン編集後に 412 を再現し、両版から選べる。記憶の基点とキューの共有範囲を確認する。 |
 | 3　明示選択の reviewed | 同時 CDP 実行数の最大値が 1。ステージごとの入力と独立レビューの範囲を照合できる。 |
 | 4　Power Automate | テスト用チャネルで却下時は行 0 件。承認時は一度だけ投稿され、応答消失時も同じ要求を照会できる。 |
 | 5　ZIP 配布 | 空白・日本語を含む展開先から起動でき、更新前のスレッドと未同期記憶を復元できる。 |

@@ -70,7 +70,13 @@ export const settingsSchema = z.strictObject({
   library: z
     .string()
     .regex(/^[\p{L}\p{N} _-]+$/u)
-    .default("agent-memory"),
+    .default("Shared Documents"),
+  baseFolder: z.string().max(400).refine((path) =>
+    path === "" || path.split("/").every((part) =>
+      part.length > 0 && part.length <= 255 && part === part.trim() &&
+      !part.endsWith(".") && !/["*:<>?\\|%\x00-\x1f]/.test(part) && part !== "." && part !== ".."
+    )
+  ).default(""),
   copilotUrl: z
     .string()
     .url()
