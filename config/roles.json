@@ -1,0 +1,42 @@
+{
+  "contextMaxChars": 10000,
+  "budgets": {
+    "rules": 5000,
+    "memory": 10000,
+    "artifacts": 24000,
+    "history": 4000,
+    "total": 68000
+  },
+  "roles": {
+    "single": {
+      "instruction": "依頼に直接回答する。",
+      "tools": ["teams.post", "outlook.send", "sharepoint.createItem"],
+      "inboxRole": "single"
+    },
+    "plan": {
+      "instruction": "依頼の受入条件を明文化する。",
+      "tools": [],
+      "inboxRole": "plan"
+    },
+    "implement": {
+      "instruction": "受入条件に合う成果物を作成する。自己評価を含めない。",
+      "tools": [],
+      "inboxRole": "implement"
+    },
+    "review": {
+      "instruction": "独立したレビューを行い、受入条件との相違を列挙する。",
+      "tools": [],
+      "inboxRole": "review"
+    },
+    "decide": {
+      "instruction": "レビュー指摘の採否と最終成果物を書く。修正を要求する場合のみ本文先頭に [REVISE] と書く。",
+      "tools": ["teams.post", "outlook.send", "sharepoint.createItem"],
+      "inboxRole": "decide"
+    },
+    "revise": {
+      "instruction": "採用された指摘に従い最終成果物を完成する。",
+      "tools": ["teams.post", "outlook.send", "sharepoint.createItem"],
+      "inboxRole": "revise"
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@hub/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@hub/contracts": "*",
+    "@hono/node-server": "^1.19.0",
+    "hono": "^4",
+    "linkedom": "^0.18.12",
+    "diff": "^8"
+  }
+}

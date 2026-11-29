@@ -1,0 +1,19 @@
+{
+  "name": "@hub/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@assistant-ui/react": "^0.11.0",
+    "@hub/contracts": "*",
+    "@tailwindcss/vite": "^4",
+    "@vitejs/plugin-react": "^5",
+    "lucide-react": "^0.555.0",
+    "react": "^19",
+    "react-dom": "^19",
+    "react-markdown": "^10",
+    "remark-gfm": "^4.0.1",
+    "tailwindcss": "^4",
+    "vite": "^7"
+  }
+}

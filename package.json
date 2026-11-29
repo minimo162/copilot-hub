@@ -1,0 +1,30 @@
+{
+  "name": "copilot-hub",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "workspaces": [
+    "packages/contracts",
+    "apps/server",
+    "apps/web"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "build": "npm run typecheck && node scripts/build.ts",
+    "package": "npm run build && node scripts/package.ts",
+    "start": "node dist/app/server/index.cjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "typescript": "~5.9.3",
+    "esbuild": "^0.27.0",
+    "tsx": "^4.20.0",
+    "fflate": "^0.8.2"
+  }
+}

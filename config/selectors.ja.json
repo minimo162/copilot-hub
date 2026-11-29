@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "language": "ja",
+  "verifiedAt": null,
+  "minSendIntervalMs": 3000,
+  "input": ["[role=\"textbox\"][contenteditable=\"true\"]", "textarea"],
+  "send": [
+    "button[aria-label=\"送信\"]",
+    "button[data-testid=\"send-button\"]"
+  ],
+  "stop": [
+    "button[aria-label=\"生成を停止\"]",
+    "button[aria-label=\"応答を停止\"]"
+  ],
+  "answer": ["[data-message-author-role=\"assistant\"]"],
+  "user": ["[data-message-author-role=\"user\"]"],
+  "newChat": [
+    "button[aria-label=\"新しいチャット\"]",
+    "a[aria-label=\"新しいチャット\"]"
+  ],
+  "mode": ["[aria-selected=\"true\"][data-mode=\"work\"]"],
+  "account": ["[data-account-email]", "button[aria-label*=\"@\"]"],
+  "conversation": ["[data-conversation-id]"],
+  "errorBanner": ["[data-testid=\"error-banner\"]"],
+  "throttled": ["[data-testid=\"throttled\"]"],
+  "citation": ["[data-testid=\"citation\"]"]
+}
