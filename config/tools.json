@@ -1,5 +1,0 @@
-{
-  "teams.post": ["general"],
-  "outlook.send": ["owner"],
-  "sharepoint.createItem": ["tasks"]
-}

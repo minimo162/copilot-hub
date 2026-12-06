@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <title>Microsoft Copilot</title>
+  </head>
+  <body>
+    <main>
+      <button id="gptModeSwitcher" type="button" aria-haspopup="menu" aria-expanded="true">Auto</button>
+      <div class="fui-MenuPopover" role="menu">
+        <div role="menuitemradio" aria-checked="true">
+          <span class="fai-CapabilityPickerMenuItem__primaryContentWrapper">Auto</span>
+          <span class="fai-CapabilityPickerMenuItem__subText">自動的に最適なモデルを選択</span>
+        </div>
+        <div role="menuitemradio" aria-checked="false">
+          <span class="fai-CapabilityPickerMenuItem__primaryContentWrapper">GPT-5.2</span>
+          <span class="fai-CapabilityPickerMenuItem__subText">利用上限あり</span>
+        </div>
+        <div role="menuitemradio" aria-checked="false" aria-disabled="true">
+          <span class="fai-CapabilityPickerMenuItem__primaryContentWrapper">GPT-5.2 Pro</span>
+          <span class="fai-CapabilityPickerMenuItem__subText">今週の上限に達しました</span>
+        </div>
+        <div role="menuitem" aria-haspopup="menu" data-test-id="claude-submenu">
+          <span class="fai-CapabilityPickerMenuItem__primaryContentWrapper">Claude</span>
+          <span class="fai-CapabilityPickerMenuItem__subText">Anthropic モデル</span>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>

@@ -1,8 +1,9 @@
-import type { Settings } from "@hub/contracts";
-import { allowedName } from "../memory/library";
-import { CDP } from "./client";
-import { Fault } from "../db/store";
 import { setTimeout as delay } from "node:timers/promises";
+import type { Settings, SyncInitFoldersResponse } from "@hub/contracts";
+import { Fault } from "../db/store";
+import { allowedName } from "../memory/paths";
+import type { CDP } from "./client";
+
 interface Reply {
   status: number;
   text: string;
@@ -10,13 +11,14 @@ interface Reply {
   retry?: string;
   auth?: boolean;
 }
+
 // This function executes in the registered site tab. Browser credentials stay there.
 async function siteRequest(
   site: string,
   account: string,
   endpoint: string,
   method: string,
-  body: string | undefined,
+  body: string | null,
   extra: Record<string, string>,
 ): Promise<Reply> {
   const base = new URL(site);
@@ -26,8 +28,9 @@ async function siteRequest(
       location.pathname === base.pathname.replace(/\/$/, "") ||
       location.pathname.startsWith(base.pathname.replace(/\/$/, "") + "/")
     )
-  )
+  ) {
     return { status: 401, text: "", auth: true };
+  }
   const url = site.replace(/\/$/, "") + "/_api/";
   const send = async (path: string, init: RequestInit = {}) =>
     fetch(url + path, {
@@ -44,15 +47,17 @@ async function siteRequest(
         r.headers.has(h),
       ));
   const user = await send("web/currentuser?$select=Email");
-  if (!user.ok || auth(user))
+  if (!user.ok || auth(user)) {
     return {
       status: user.status,
       text: "",
       auth: auth(user),
       retry: user.headers.get("retry-after") ?? undefined,
     };
-  if (String((await user.json()).Email).toLowerCase() !== account.toLowerCase())
+  }
+  if (String((await user.json()).Email).toLowerCase() !== account.toLowerCase()) {
     return { status: 403, text: "ACCOUNT_MISMATCH" };
+  }
   const headers: Record<string, string> = { ...extra };
   const tab = window as Window & {
     hubDigest?: { site: string; account: string; until: number; value: string };
@@ -68,13 +73,14 @@ async function siteRequest(
         i
       ) {
         const r = await send("contextinfo", { method: "POST" });
-        if (!r.ok || auth(r))
+        if (!r.ok || auth(r)) {
           return {
             status: r.status,
             text: "",
             auth: auth(r),
             retry: r.headers.get("retry-after") ?? undefined,
           };
+        }
         const data = await r.json();
         d = {
           site,
@@ -89,7 +95,7 @@ async function siteRequest(
     }
     const r = await send(endpoint, {
       method,
-      body: method === "GET" ? undefined : body,
+      body: method === "GET" ? undefined : (body ?? undefined),
       headers,
     });
     const text = auth(r) ? "" : await r.text();
@@ -99,8 +105,9 @@ async function siteRequest(
       r.status === 403 &&
       !auth(r) &&
       /security validation|-2130575251/i.test(text)
-    )
+    ) {
       continue;
+    }
     return {
       status: r.status,
       text,
@@ -111,24 +118,50 @@ async function siteRequest(
   }
   return { status: 403, text: "" };
 }
-const quote = (s: string) =>
-  "'" +
-  encodeURIComponent(s.replaceAll("'", "''")).replaceAll("'", "%27") +
-  "'";
+
+/** OData パラメータエイリアス用の文字列リテラル化（`'` は `''` に二重化し、全特殊文字を percent-encode） */
+export function quoteODataParam(value: string): string {
+  return (
+    "'" +
+    encodeURIComponent(value.replaceAll("'", "''")).replaceAll("'", "%27") +
+    "'"
+  );
+}
+
+/** v1.0.0 で初期化する SharePoint メモリフォルダ（CONTRACT §8.5） */
 export const memoryFolders = [
-  "canonical", "inbox", "archive", "curator", "curator/references", "curator/reports",
+  "canonical",
+  "inbox",
+  "archive",
+  "archive/versions",
 ] as const;
-export class SP {
+
+/** 既存環境に残存しうる旧フォルダ（同期時に存在すれば取り込む。initFolders では作成しない） */
+export const legacySyncFolders = [
+  "curator",
+  "curator/references",
+  "curator/reports",
+] as const;
+
+export interface SharePointClient {
+  initFolders(): Promise<SyncInitFoldersResponse>;
+  read(name: string): Promise<{ etag: string; text: string }>;
+  write(name: string, text: string, etag: string): Promise<Reply>;
+  names(folder: string, skip?: (name: string) => void): Promise<string[]>;
+}
+
+export class SP implements SharePointClient {
   constructor(
-    public tab: CDP,
+    public tab: Pick<CDP, "call" | "command">,
     public s: Settings,
   ) {}
+
   async request(
     path: string,
     method = "GET",
     body?: string,
     headers: Record<string, string> = {},
-  ) {
+  ): Promise<Reply> {
     for (let n = 0; n < 2; n++) {
       const r = await this.tab.call<Reply>(
         siteRequest,
@@ -152,152 +185,172 @@ export class SP {
           30;
         throw new Fault("RETRY_AFTER", 503, wait);
       }
-      if (r.status === 403)
+      if (r.status === 403) {
         throw new Fault(
           r.text === "ACCOUNT_MISMATCH" ? "ACCOUNT_MISMATCH" : "SP_FORBIDDEN",
           403,
         );
-      if (r.status >= 400 || !r.status)
+      }
+      if (r.status >= 400 || !r.status) {
         throw new Fault(
-          "SP_" + r.status,
+          `SP_${r.status}`,
           r.status === 404 ? 404 : r.status === 412 ? 409 : 503,
         );
+      }
       return r;
     }
     throw new Fault("AUTH_REQUIRED", 401);
   }
-  libraryRoot() {
+
+  libraryRoot(): string {
     return (
       decodeURIComponent(new URL(this.s.site).pathname).replace(/\/$/, "") +
       "/" +
       this.s.library
     );
   }
-  root() {
+
+  root(): string {
     return [this.libraryRoot(), this.s.baseFolder].filter(Boolean).join("/");
   }
-  async initFolders() {
-    const folder = (path: string) =>
-      "web/GetFolderByServerRelativePath(decodedUrl=" + quote(path) + ")";
-    const exists = async (path: string) => {
+
+  async initFolders(): Promise<SyncInitFoldersResponse> {
+    const exists = async (path: string): Promise<boolean> => {
       try {
-        const result = await this.request(folder(path) + "?$select=Exists,Name");
+        const endpoint =
+          "web/GetFolderByServerRelativePath(decodedurl=@a1)?@a1=" +
+          quoteODataParam(path) +
+          "&$select=Exists,Name";
+        const result = await this.request(endpoint);
         return JSON.parse(result.text).Exists === true;
       } catch (error) {
         if (error instanceof Fault && error.code === "SP_404") return false;
         throw error;
       }
     };
+
     let parent = this.libraryRoot();
     if (!(await exists(parent))) throw new Fault("SP_404", 404);
-    const created: string[] = [], existing: string[] = [];
+
+    const created: string[] = [];
+    const existing: string[] = [];
     const paths: string[] = [];
     for (const part of this.s.baseFolder.split("/").filter(Boolean)) {
       parent += "/" + part;
       paths.push(parent);
     }
-    paths.push(...memoryFolders.map((name) => this.root() + "/" + name));
+    paths.push(...memoryFolders.map((name) => `${this.root()}/${name}`));
+
     for (const path of paths) {
       if (await exists(path)) {
         existing.push(path);
         continue;
       }
       try {
-        await this.request("web/Folders/AddUsingPath(decodedUrl=" + quote(path) + ")", "POST");
+        const endpoint =
+          "web/Folders/AddUsingPath(decodedurl=@a1)?@a1=" +
+          quoteODataParam(path);
+        await this.request(endpoint, "POST");
         created.push(path);
       } catch (error) {
-        if (!(error instanceof Fault && ["SP_409", "SP_500"].includes(error.code))) throw error;
+        if (
+          !(
+            error instanceof Fault &&
+            (error.code === "SP_409" || error.code === "SP_500")
+          )
+        ) {
+          throw error;
+        }
         if (!(await exists(path))) throw error;
         existing.push(path);
       }
     }
     return { root: this.root(), created, existing };
   }
-  path(name: string) {
-    if (!allowedName(name)) throw new Fault("INVALID_PATH");
-    return this.root() + "/" + name;
+
+  path(name: string): string {
+    if (!allowedName(name)) throw new Fault("INVALID_PATH", 422);
+    return `${this.root()}/${name}`;
   }
-  async read(name: string) {
-    const path =
-      "web/GetFileByServerRelativePath(decodedUrl=" +
-      quote(this.path(name)) +
-      ")";
+
+  async read(name: string): Promise<{ etag: string; text: string }> {
+    const encoded = quoteODataParam(this.path(name));
+    const metaEndpoint = `web/GetFileByServerRelativePath(decodedurl=@a1)?@a1=${encoded}&$select=ETag`;
+    const valueEndpoint = `web/GetFileByServerRelativePath(decodedurl=@a1)/$value?@a1=${encoded}`;
     for (let n = 0; n < 2; n++) {
-      const meta = async () =>
-        JSON.parse((await this.request(path + "?$select=ETag")).text)
-          .ETag as string;
+      const meta = async (): Promise<string> =>
+        String(JSON.parse((await this.request(metaEndpoint)).text).ETag ?? "");
       const etag = await meta();
       if (!etag || etag === "*") throw new Fault("ETAG_REQUIRED");
-      const text = (await this.request(path + "/$value")).text;
+      const text = (await this.request(valueEndpoint)).text;
       if ((await meta()) === etag) return { etag, text };
     }
     throw new Fault("REMOTE_CHANGED");
   }
-  async write(name: string, text: string, etag: string) {
-    const p = this.path(name),
-      i = p.lastIndexOf("/");
+
+  async write(name: string, text: string, etag: string): Promise<Reply> {
+    const p = this.path(name);
+    const i = p.lastIndexOf("/");
     if (etag === "*") throw new Fault("ETAG_REQUIRED");
-    return etag
-      ? this.request(
-          "web/GetFileByServerRelativePath(decodedUrl=" + quote(p) + ")/$value",
-          "POST",
-          text,
-          { "If-Match": etag, "X-HTTP-Method": "PUT" },
-        )
-      : this.request(
-          "web/GetFolderByServerRelativePath(decodedUrl=" +
-            quote(p.slice(0, i)) +
-            ")/Files/AddUsingPath(decodedUrl=" +
-            quote(p.slice(i + 1)) +
-            ",overwrite=false)",
-          "POST",
-          text,
-        );
+    if (etag) {
+      const endpoint =
+        "web/GetFileByServerRelativePath(decodedurl=@a1)/$value?@a1=" +
+        quoteODataParam(p);
+      return this.request(endpoint, "POST", text, {
+        "If-Match": etag,
+        "X-HTTP-Method": "PUT",
+      });
+    }
+    const dir = p.slice(0, i);
+    const fileName = p.slice(i + 1);
+    const endpoint =
+      "web/GetFolderByServerRelativePath(decodedurl=@a1)/Files/AddUsingPath(decodedurl=@a2,overwrite=false)?@a1=" +
+      quoteODataParam(dir) +
+      "&@a2=" +
+      quoteODataParam(fileName);
+    return this.request(endpoint, "POST", text);
   }
-  async names(folder: string, skip: (name: string) => void = () => {}) {
-    const p = this.root() + "/" + folder;
+
+  async names(
+    folder: string,
+    skip: (name: string) => void = () => {},
+  ): Promise<string[]> {
+    const p = `${this.root()}/${folder}`;
     const names: string[] = [];
     let endpoint =
-      "web/GetFolderByServerRelativePath(decodedUrl=" +
-      quote(p) +
-      ")/Files?$select=Name";
+      "web/GetFolderByServerRelativePath(decodedurl=@a1)/Files?@a1=" +
+      quoteODataParam(p) +
+      "&$select=Name";
     while (endpoint) {
       const data = JSON.parse((await this.request(endpoint)).text);
-      for (const row of data.value) {
-        const n = folder + "/" + row.Name;
+      const rows: unknown[] = Array.isArray(data?.value) ? data.value : [];
+      for (const row of rows) {
+        const rowName =
+          row && typeof row === "object" && "Name" in row
+            ? (row as { Name?: unknown }).Name
+            : undefined;
+        const n = `${folder}/${typeof rowName === "string" ? rowName : ""}`;
         if (
-          typeof row.Name === "string" &&
-          !row.Name.includes("/") &&
+          typeof rowName === "string" &&
+          !rowName.includes("/") &&
           allowedName(n)
-        )
+        ) {
           names.push(n);
-        else skip(n);
+        } else {
+          skip(n);
+        }
       }
-      const more = data["odata.nextLink"] ?? data["@odata.nextLink"];
+      const more: unknown = data["odata.nextLink"] ?? data["@odata.nextLink"];
       const base = this.s.site.replace(/\/$/, "") + "/_api/";
-      if (more && !String(more).startsWith(base))
-        throw new Fault("INVALID_PAGE");
-      endpoint = more ? more.slice(base.length) : "";
+      if (more != null) {
+        if (typeof more !== "string" || !more.startsWith(base)) {
+          throw new Fault("INVALID_PAGE");
+        }
+        endpoint = more.slice(base.length);
+      } else {
+        endpoint = "";
+      }
     }
     return names;
-  }
-  list = "web/lists/getbytitle('AgentToolQueue')/items";
-  async lookup(id: string) {
-    const { value } = JSON.parse(
-      (await this.request(this.list + "?$filter=RequestId%20eq%20" + quote(id)))
-        .text,
-    );
-    if (
-      !Array.isArray(value) ||
-      value.length > 1 ||
-      (value.length && !value[0]?.RequestId)
-    )
-      throw new Fault("QUEUE_LOOKUP_INVALID");
-    return value[0];
-  }
-  async submit(data: object) {
-    return this.request(this.list, "POST", JSON.stringify(data), {
-      "Content-Type": "application/json;odata=nometadata",
-    });
   }
 }

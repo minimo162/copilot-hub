@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "switcherSelectors": [
+    "#gptModeSwitcher"
+  ],
+  "autoLabelPattern": "^(自動選択|自動|auto|automatic|既定|default)(\\b|\\s|\\(|（|$)",
+  "models": {
+    "opus": {
+      "candidates": [
+        "claude:opus"
+      ]
+    },
+    "sonnet": {
+      "candidates": [
+        "claude:sonnet"
+      ]
+    },
+    "gpt": {
+      "candidates": [
+        "gpt:latest"
+      ]
+    },
+    "auto": {
+      "candidates": [
+        "auto"
+      ]
+    }
+  }
+}

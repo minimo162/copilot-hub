@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <title>Microsoft Copilot</title>
+  </head>
+  <body>
+    <header>
+      <button id="mectrl_main_trigger" aria-label="テストユーザー owner@example.invalid"></button>
+      <div role="tablist">
+        <button role="tab" aria-label="職場" aria-selected="true">職場</button>
+        <button role="tab" aria-label="Web" aria-selected="false">Web</button>
+      </div>
+      <button type="button" aria-label="フィードバックを送信">フィードバックを送信</button>
+      <button type="button" id="temp-chat-toggle" aria-label="一時的なチャット" aria-pressed="false">
+        一時的なチャット
+      </button>
+    </header>
+    <nav aria-label="サイドバー">
+      <button type="button" id="new-chat-btn" aria-label="新規">新規</button>
+      <ul role="tree" aria-label="履歴">
+        <li role="treeitem">
+          <a href="/chat/conversation/11111111-2222-3333-4444-555555555555" aria-label="新しいチャットの下書き">
+            新しいチャットの下書き
+          </a>
+        </li>
+      </ul>
+    </nav>
+    <main>
+      <div id="composer-root">
+        <div id="m365-chat-editor-target-element" data-lexical-editor="true" contenteditable="true"><p><br /></p></div>
+        <button id="send-btn" class="fai-SendButton" type="button" aria-label="送信">送信</button>
+        <button id="attach-plus-btn" type="button" aria-label="コンテンツを追加">＋</button>
+        <input id="upload-file-button" type="file" accept=".txt,text/plain,.pdf" />
+      </div>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <title>Microsoft Copilot</title>
+  </head>
+  <body>
+    <aside>
+      <input id="unrelated-avatar-input" type="file" accept="image/png" />
+    </aside>
+    <main>
+      <div id="composer-box">
+        <div class="fai-AttachmentList" focusgroup="toolbar" aria-label="添付ファイル">
+          <div class="fai-BebopAttachment" data-overflow-item="true" aria-label="doc_01.txt, テキスト, 12 KB">
+            <span class="fai-BebopAttachment__content"><span>doc_01.txt</span></span>
+            <span aria-live="polite">アップロードが完了しました</span>
+            <button class="fai-BebopAttachment__dismissButton" aria-label="削除">×</button>
+          </div>
+          <div class="fai-BebopAttachment" data-overflow-item="true" aria-label="doc_02.pdf, PDF, 48 KB">
+            <span class="fai-BebopAttachment__content"><span>doc_02.pdf</span></span>
+            <span aria-live="polite">アップロードが完了しました</span>
+            <button class="fai-BebopAttachment__dismissButton" aria-label="削除">×</button>
+          </div>
+          <div class="fai-BebopAttachment" data-overflow-item="true" aria-label="part10of10.txt, テキスト, 8 KB">
+            <span class="fai-BebopAttachment__content"><span>part10of10.txt</span></span>
+            <span aria-live="polite"></span>
+            <button class="fai-BebopAttachment__dismissButton" aria-label="削除">×</button>
+          </div>
+          <button class="fx-AttachmentOverflowMenuButton" aria-haspopup="menu" aria-label="+2 more">+2</button>
+        </div>
+        <div id="m365-chat-editor-target-element" data-lexical-editor="true" contenteditable="true"></div>
+        <button id="composer-plus" type="button" aria-label="コンテンツを追加">＋</button>
+        <input id="disabled-file-input" type="file" accept=".txt" disabled />
+        <input id="upload-file-button" type="file" accept=".txt,text/plain,.pdf" />
+      </div>
+      <div class="fui-MenuPopover" role="menu">
+        <div role="menuitem" id="menu-onedrive">OneDrive から添付</div>
+        <div role="menuitem" id="menu-sharepoint">SharePoint から選択</div>
+        <div role="menuitem" id="menu-local">このデバイスからアップロード</div>
+      </div>
+    </main>
+  </body>
+</html>

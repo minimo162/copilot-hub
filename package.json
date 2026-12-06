@@ -1,6 +1,6 @@
 {
   "name": "copilot-hub",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -12,19 +12,33 @@
     "apps/web"
   ],
   "scripts": {
+    "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "build": "npm run typecheck && node scripts/build.ts",
     "package": "npm run build && node scripts/package.ts",
-    "start": "node dist/app/server/index.cjs"
+    "start": "node dist/app/server/index.cjs",
+    "dev:web": "vite apps/web",
+    "scan": "node scripts/scan-public.ts",
+    "verify-zip": "node scripts/verify-zip.ts",
+    "release:verify": "node scripts/release-verify.ts",
+    "shots": "tsx scripts/shots.ts"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^24",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "typescript": "~5.9.3",
     "esbuild": "^0.27.0",
+    "eslint": "^10.16.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "fflate": "^0.8.2",
+    "globals": "^17.15.0",
     "tsx": "^4.20.0",
-    "fflate": "^0.8.2"
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.74.0"
+  },
+  "allowScripts": {
+    "esbuild": false
   }
 }

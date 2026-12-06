@@ -1,0 +1,20 @@
+{
+  "orchestrator": {
+    "total": 12000,
+    "files": {
+      "RULES.md": 4000,
+      "CONTEXT.md": 3500,
+      "INDEX.md": 2500,
+      "METHODS.md": 3000
+    }
+  },
+  "worker": {
+    "total": 5000,
+    "files": {
+      "RULES.md": 2000,
+      "CONTEXT.md": 1500,
+      "INDEX.md": 1000,
+      "METHODS.md": 1500
+    }
+  }
+}

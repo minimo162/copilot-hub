@@ -1,13 +1,16 @@
 {
-  "version": 2,
+  "version": 3,
   "language": "ja",
   "verifiedAt": null,
   "minSendIntervalMs": 3000,
+  "pollIntervalMs": 2000,
+  "newChatPathRegex": "^/(home|chat)/?$",
   "input": [
     "#m365-chat-editor-target-element",
     "[data-lexical-editor=\"true\"][contenteditable]",
     "[role=\"combobox\"][contenteditable=\"true\"]",
     "[role=\"textbox\"][contenteditable=\"true\"]",
+    "[role=\"textbox\"][contenteditable]",
     "textarea"
   ],
   "send": [
@@ -26,30 +29,43 @@
     "button[aria-label=\"応答を停止\"]"
   ],
   "answer": [
-    "[data-message-author-role=\"assistant\"] [data-content-element]",
     "[data-testid=\"markdown-reply\"]",
-    "[data-testid=\"response-content\"]",
     "[data-content=\"ai-message\"]",
+    "[class*=\"ai-message\" i]",
+    "[role=\"article\"][data-author=\"assistant\"]",
+    "[role=\"article\"][aria-label*=\"Copilot\" i]",
+    "[data-message-author-role=\"assistant\"] [data-content-element]",
+    "[data-testid=\"response-content\"]",
     ".fai-Response",
     "[data-message-author-role=\"assistant\"]"
   ],
   "user": [
     "[data-content=\"user-message\"]",
+    "[data-testid=\"user-message\"]",
+    "[data-message-author-role=\"user\"]",
+    "[data-testid*=\"user-message\" i]",
+    "[data-testid*=\"usermessage\" i]",
+    "[data-testid*=\"user-query\" i]",
+    "[data-testid*=\"user-turn\" i]",
+    "[class*=\"ChatMyMessage\"]:not([class*=\"ChatMyMessage__\"])",
+    "[class*=\"fai-MyMessage\"]:not([class*=\"MyMessage__\"])",
+    "[class*=\"UserMessage\" i]:not([class*=\"UserMessage__\" i])",
     "[data-author=\"user\"]",
-    ".fai-UserMessage",
-    "[data-message-author-role=\"user\"]"
+    ".fai-UserMessage"
   ],
   "newChat": [
     "a.fai-CopilotNavItem[href=\"/chat\"]",
     "a[aria-label=\"New chat\"]",
     "button[aria-label=\"New chat\"]",
     "button[aria-label=\"新しいチャット\"]",
-    "a[aria-label=\"新しいチャット\"]"
+    "a[aria-label=\"新しいチャット\"]",
+    "button[aria-label=\"新規\"]"
   ],
   "mode": [
     "[role=\"tab\"][aria-selected=\"true\"][aria-label=\"職場\"]",
     "[role=\"tab\"][aria-selected=\"true\"][aria-label=\"Work\"]",
     "button[aria-pressed=\"true\"][aria-label=\"職場\"]",
+    "button[aria-pressed=\"true\"][aria-label=\"Work\"]",
     "[aria-selected=\"true\"][data-mode=\"work\"]"
   ],
   "account": [
@@ -69,6 +85,16 @@
     "[role=\"alert\"][data-testid*=\"limit\" i]",
     "[data-testid=\"throttled\"]"
   ],
+  "notice": [
+    "[role=\"alert\"]",
+    "[role=\"status\"]",
+    ".fui-MessageBar",
+    "[class*=\"MessageBar\"]",
+    "[class*=\"ChatInput__banner\"]",
+    "[data-testid=\"above-input\"]",
+    "[aria-live=\"assertive\"]",
+    "[aria-live=\"polite\"]"
+  ],
   "citation": [
     "[data-testid=\"citation\"]"
   ],
@@ -76,5 +102,50 @@
     "button[aria-label=\"応答をコピー\"]",
     "button[aria-label=\"Copy response\" i]",
     "button[data-testid=\"copy-response-button\"]"
-  ]
+  ],
+  "fileInput": [
+    "#upload-file-button"
+  ],
+  "fileInputFallback": [
+    "input[type=\"file\"][accept*=\"text/plain\"]",
+    "input[type=\"file\"][accept*=\".txt\"]",
+    "input[type=\"file\"]:not([accept])"
+  ],
+  "attachmentList": [
+    "[focusgroup^=\"toolbar\"][aria-label=\"添付ファイル\"]",
+    "[focusgroup^=\"toolbar\"][aria-label*=\"attach\" i]",
+    "div[role=\"toolbar\"][aria-label=\"添付ファイル\"]",
+    "[role=\"toolbar\"][aria-label*=\"attach\" i]",
+    ".fai-AttachmentList"
+  ],
+  "attachmentItem": [
+    "[data-overflow-item=\"true\"][aria-label]",
+    ".fai-BebopAttachment",
+    ".fai-Attachment",
+    "[class*=\"Attachment\"][data-overflow-item]",
+    ".fx-Attachment",
+    "[data-testid=\"attachment-chip\"]",
+    "[data-testid*=\"attachment\"][role=\"listitem\"]"
+  ],
+  "attachmentName": [
+    "[data-overflow-item=\"true\"][aria-label]",
+    ".fai-BebopAttachment__content > span:first-child",
+    ".fai-Attachment__content span",
+    ".fx-Attachment",
+    "[data-testid=\"attachment-chip\"]",
+    "[data-testid*=\"attachment\"][role=\"listitem\"]"
+  ],
+  "modelSwitcher": [
+    "#gptModeSwitcher"
+  ],
+  "patterns": {
+    "uploadDone": "完了しました|upload(ed)?\\s*(complete|finished)",
+    "uploadFail": "失敗|エラー|failed|error",
+    "attachFailToast": "失敗|エラー|できません|上限|大きすぎ|非対応|サポートされ|制限|拒否|failed|error|too\\s*large|exceed|unsupported|cannot\\s*(upload|attach)|unable\\s*to\\s*(upload|attach)|rejected|denied",
+    "limit": "(上限に達し|制限に達し|利用の上限|使用量の上限|reached (your|the) (daily |usage )?limit|limit reached)",
+    "busy": "(too many requests|混み合って|混雑して|high demand|at capacity|try again later)",
+    "modelBanner": "(今週の.{0,60}?アクセスを使用しました|アクセスを使い切りました|(?:再び|再度|もう一度)利用(?:可能になり|できるように?なり)ます|現在、?\\s*(?:Auto|自動)\\s*を使用しています|(?:週|週間|週次)の(?:利用)?(?:上限|制限)|used (?:up )?(?:all (?:of )?)?your .{0,60}?access|available again (?:on|in|at)|weekly\\s+.{0,40}?(?:limit|cap|quota)|now using (?:Auto|automatic)|switched (?:you )?to (?:Auto|automatic))",
+    "copilotError": "(問題が発生しました|問題が発生|エラーが発生しました|エラーが発生|もう一度お試しください|もう一度お試し|Something went wrong|could(?: not|n.t) process|unable to process|an error occurred)",
+    "progress": "コーディングと実行|コードを実行|\\d+\\s*[ms秒分]\\s*間の推論|間の推論|推論しています|分析(?:中|しています)?|Coding and executing|Reasoned for|Reasoning|Thinking|Analy[sz]ing"
+  }
 }
