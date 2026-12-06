@@ -59,7 +59,7 @@ const patternsSchema = z
   });
 
 export const selectorsConfigSchema = z.object({
-  version: z.number().int().positive().default(3),
+  version: z.number().int().positive().default(4),
   language: z.string().default("ja"),
   verifiedAt: z.string().nullable().default(null),
   minSendIntervalMs: z.number().int().nonnegative().default(3000),
@@ -86,6 +86,7 @@ export const selectorsConfigSchema = z.object({
     'button[data-testid="stop-button"]',
     'button[aria-label*="Stop generating" i]',
     'button[aria-label="生成を停止"]',
+    'button[aria-label="生成を停止する"]',
     'button[aria-label="応答を停止"]',
   ]),
   answer: strArr.default([
@@ -134,6 +135,12 @@ export const selectorsConfigSchema = z.object({
     "[data-account-email]",
     'button[aria-label*="@"]',
   ]),
+  accountPersonal: strArr.default([
+    '[aria-label$="個人用アカウント"]',
+    '[aria-label*="個人用アカウント"]',
+    '[aria-label$="Personal account" i]',
+    '[aria-label*="Personal account" i]',
+  ]),
   conversation: strArr.default(["[data-conversation-id]"]),
   errorBanner: strArr.default([
     '[role="alert"][data-testid*="error" i]',
@@ -153,11 +160,16 @@ export const selectorsConfigSchema = z.object({
     '[aria-live="assertive"]',
     '[aria-live="polite"]',
   ]),
-  citation: strArr.default(['[data-testid="citation"]']),
+  citation: strArr.default([
+    '[data-testid="citation"]',
+    'button[aria-label^="引用:"]',
+  ]),
   copy: strArr.default([
     'button[aria-label="応答をコピー"]',
     'button[aria-label="Copy response" i]',
     'button[data-testid="copy-response-button"]',
+    'button[aria-label="応答のコピー"][data-testid="CopyButtonTestId"]',
+    'button[data-testid="CopyButtonTestId"]',
   ]),
   fileInput: strArr.default(["#upload-file-button"]),
   fileInputFallback: strArr.default([
@@ -189,7 +201,11 @@ export const selectorsConfigSchema = z.object({
     '[data-testid="attachment-chip"]',
     '[data-testid*="attachment"][role="listitem"]',
   ]),
-  modelSwitcher: strArr.default(["#gptModeSwitcher"]),
+  modelSwitcher: strArr.default([
+    "#gptModeSwitcher",
+    'button[aria-label$="モデル セレクター"]',
+    'button[aria-label$="Model selector" i]',
+  ]),
   patterns: patternsSchema,
 });
 
@@ -199,9 +215,40 @@ const modelEntrySchema = z.object({
   candidates: z.array(z.string().min(1)).min(1),
 });
 
+const personalModelsSchema = z
+  .object({
+    itemSelector: z
+      .string()
+      .min(1)
+      .default('[role="menuitemradio"][data-testid^="gptSubMenuModelTrigger-"]'),
+    autoTestId: z.string().min(1).default("gptSubMenuModelTrigger-Magic"),
+    allowedTestIds: z
+      .array(z.string().min(1))
+      .default([
+        "gptSubMenuModelTrigger-Magic",
+        "gptSubMenuModelTrigger-Chat",
+        "gptSubMenuModelTrigger-Reasoning",
+      ]),
+  })
+  .default({
+    itemSelector: '[role="menuitemradio"][data-testid^="gptSubMenuModelTrigger-"]',
+    autoTestId: "gptSubMenuModelTrigger-Magic",
+    allowedTestIds: [
+      "gptSubMenuModelTrigger-Magic",
+      "gptSubMenuModelTrigger-Chat",
+      "gptSubMenuModelTrigger-Reasoning",
+    ],
+  });
+
 export const modelsConfigSchema = z.object({
-  version: z.number().int().positive().default(1),
-  switcherSelectors: z.array(z.string().min(1)).default(["#gptModeSwitcher"]),
+  version: z.number().int().positive().default(2),
+  switcherSelectors: z
+    .array(z.string().min(1))
+    .default([
+      "#gptModeSwitcher",
+      'button[aria-label$="モデル セレクター"]',
+      'button[aria-label$="Model selector" i]',
+    ]),
   autoLabelPattern: z
     .string()
     .default("^(自動選択|自動|auto|automatic|既定|default)(\\b|\\s|\\(|（|$)"),
@@ -218,6 +265,7 @@ export const modelsConfigSchema = z.object({
       gpt: { candidates: ["gpt:latest"] },
       auto: { candidates: ["auto"] },
     }),
+  personal: personalModelsSchema,
 });
 
 export type ModelsConfig = z.infer<typeof modelsConfigSchema>;

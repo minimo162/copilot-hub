@@ -1,7 +1,9 @@
 {
-  "version": 1,
+  "version": 2,
   "switcherSelectors": [
-    "#gptModeSwitcher"
+    "#gptModeSwitcher",
+    "button[aria-label$=\"モデル セレクター\"]",
+    "button[aria-label$=\"Model selector\" i]"
   ],
   "autoLabelPattern": "^(自動選択|自動|auto|automatic|既定|default)(\\b|\\s|\\(|（|$)",
   "models": {
@@ -25,5 +27,14 @@
         "auto"
       ]
     }
+  },
+  "personal": {
+    "itemSelector": "[role=\"menuitemradio\"][data-testid^=\"gptSubMenuModelTrigger-\"]",
+    "autoTestId": "gptSubMenuModelTrigger-Magic",
+    "allowedTestIds": [
+      "gptSubMenuModelTrigger-Magic",
+      "gptSubMenuModelTrigger-Chat",
+      "gptSubMenuModelTrigger-Reasoning"
+    ]
   }
 }

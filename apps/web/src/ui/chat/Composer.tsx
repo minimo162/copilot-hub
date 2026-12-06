@@ -5,6 +5,7 @@ import { acceptAttribute, acceptedKinds, attachLimitText } from "../../lib/attac
 import { formatBytes } from "../../lib/format";
 import { MODEL_PREFERENCE_LABELS } from "../../lib/labels";
 import { sendMode } from "../../lib/spine";
+import { errorText } from "../common/errors";
 import { AsyncButton, InlineError, useActions } from "../common/parts";
 import type { DraftState, PickedFile } from "../types";
 
@@ -188,7 +189,7 @@ export function Composer({
                 try {
                   await actions.cancelRun(liveRun);
                 } catch (e) {
-                  setStopError(`中止できませんでした：${e instanceof Error ? e.message : String(e)}`);
+                  setStopError(`中止できませんでした：${errorText(e)}`);
                 }
               }}
             />

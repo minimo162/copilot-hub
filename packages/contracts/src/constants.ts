@@ -187,12 +187,44 @@ export const SYNC_STATUS_VALUES = [
 /** 同期ジョブ状態型（CONTRACT §5・§8.5） */
 export type SyncStatusValue = (typeof SYNC_STATUS_VALUES)[number];
 
+/** アカウント種別一覧（職場 M365／個人、v1.0.1 C1） */
+export const ACCOUNT_KINDS = ["work", "personal"] as const;
+
+/** アカウント種別型（v1.0.1 C1） */
+export type AccountKind = (typeof ACCOUNT_KINDS)[number];
+
 /** Copilot 接続先として許可する Microsoft 公式ホスト一覧（CONTRACT §0・§7） */
 export const ALLOWED_COPILOT_HOSTS = [
   "m365.cloud.microsoft",
   "copilot.cloud.microsoft",
   "www.microsoft365.com",
 ] as const;
+
+/** 相互リダイレクト後に同一の Copilot 面として扱う公式ホスト一覧（v1.0.1 C3） */
+export const COPILOT_SURFACE_HOSTS = [
+  "m365.cloud.microsoft",
+  "copilot.cloud.microsoft",
+] as const;
+
+/**
+ * 2 つの URL が同一の Copilot 面を指すか判定する純関数（v1.0.1 C3）。
+ * - origin 完全一致（`about:blank` 等の `"null"` origin は除外）
+ * - または両方 https（標準ポート）かつ両ホストが `COPILOT_SURFACE_HOSTS` に含まれる
+ */
+export const sameCopilotSurface = (a: string, b: string): boolean => {
+  try {
+    const ua = new URL(a);
+    const ub = new URL(b);
+    if (ua.origin === "null" || ub.origin === "null") return false;
+    if (ua.origin === ub.origin) return true;
+    if (ua.protocol !== "https:" || ub.protocol !== "https:") return false;
+    if (ua.port !== "" || ub.port !== "") return false;
+    const hosts: readonly string[] = COPILOT_SURFACE_HOSTS;
+    return hosts.includes(ua.hostname) && hosts.includes(ub.hostname);
+  } catch {
+    return false;
+  }
+};
 
 /**
  * Turn / Task / Run の `reason` に入る理由コード一覧（CONTRACT §3.5・§3.6）。

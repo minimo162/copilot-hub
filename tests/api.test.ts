@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { settingsSchema, type Settings } from "@hub/contracts";
 import { Store } from "../apps/server/src/db/store";
 import { Engine } from "../apps/server/src/engine/engine";
-import { application } from "../apps/server/src/api/app";
-import type { CopilotDriver, MemoryPort } from "../apps/server/src/ports";
+import { application, formatLaunchUrlLine } from "../apps/server/src/api/app";
+import type { CopilotDriver, DriverStatus, MemoryPort } from "../apps/server/src/ports";
 
 function setupApi(
   t: { after: (fn: () => void | Promise<void>) => void },
@@ -16,6 +16,7 @@ function setupApi(
     account?: string;
     site?: string;
     cdpState?: "ready" | "offline";
+    driverStatus?: () => Promise<DriverStatus>;
   },
 ) {
   const dir = mkdtempSync(join(tmpdir(), "hub-api-"));
@@ -31,11 +32,13 @@ function setupApi(
   let connectCdpCalls = 0;
 
   const driver: CopilotDriver = {
-    status: async () => ({
-      state: opts?.cdpState ?? "ready",
-      target: "127.0.0.1:9222",
-      openWorkers: 0,
-    }),
+    status:
+      opts?.driverStatus ??
+      (async () => ({
+        state: opts?.cdpState ?? "ready",
+        target: "127.0.0.1:9222",
+        openWorkers: 0,
+      })),
     open: async (kind) => ({
       kind,
       turn: async () => ({
@@ -204,7 +207,7 @@ describe("HTTP API security, runs, attachments, SSE, settings", () => {
       await rawRequest("/health", { headers: authHeaders })
     ).json()) as Record<string, unknown>;
     assert.equal(h1.ok, true);
-    assert.equal(h1.version, "1.0.0");
+    assert.equal(h1.version, "1.0.1");
     assert.equal(h1.device, "dev-test");
     assert.equal("demoReady" in h1, false);
     assert.equal("flowLastSuccess" in h1, false);
@@ -615,5 +618,244 @@ describe("HTTP API security, runs, attachments, SSE, settings", () => {
     res = await rawRequest("/cdp/connect", { method: "POST", headers: authHeaders });
     assert.equal(res.status, 202);
     assert.equal(getConnectCdpCalls(), 2);
+  });
+
+  test("PATCH /settings with accountKind emits settings.changed & cdp.status, updates /health immediately, and allows personal empty-account /cdp/connect", async (t) => {
+    const { db, rawRequest, login, getConnectCdpCalls } = setupApi(t);
+    const { authHeaders } = await login();
+    const jsonHeaders = { ...authHeaders, "Content-Type": "application/json" };
+
+    const beforeCursor = db.cursor();
+    const patchRes = await rawRequest("/settings", {
+      method: "PATCH",
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        accountKind: "personal",
+        automation: true,
+        account: "",
+      }),
+    });
+    assert.equal(patchRes.status, 200);
+    const saved = (await patchRes.json()) as Settings;
+    assert.equal(saved.accountKind, "personal");
+    assert.equal(saved.automation, true);
+    assert.equal(saved.account, "");
+
+    // SSE イベントに settings.changed({v:1}) が即時記録され、非同期再評価後に cdp.status も届くこと
+    const immediate = db.since(beforeCursor);
+    const changed = immediate.find((e) => e.kind === "settings.changed");
+    assert.ok(changed, "settings.changed event must be emitted synchronously");
+    assert.deepEqual(JSON.parse(changed.body), { v: 1 });
+
+    let hasCdpStatus = immediate.some((e) => e.kind === "cdp.status");
+    for (let i = 0; i < 40 && !hasCdpStatus; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      hasCdpStatus = db.since(beforeCursor).some((e) => e.kind === "cdp.status");
+    }
+    assert.ok(
+      hasCdpStatus,
+      "cdp.status should be re-evaluated asynchronously after PATCH /settings",
+    );
+
+    // PATCH 直後の /health が新設定（automation=true）を即座に返す
+    const healthRes = await rawRequest("/health", { headers: authHeaders });
+    assert.equal(healthRes.status, 200);
+    const health = (await healthRes.json()) as { automation: boolean; version: string };
+    assert.equal(health.automation, true);
+    assert.equal(health.version, "1.0.1");
+
+    // personal + automation=true + account="" で POST /cdp/connect が 202 になる
+    const connectOk = await rawRequest("/cdp/connect", {
+      method: "POST",
+      headers: authHeaders,
+    });
+    assert.equal(connectOk.status, 202);
+    assert.equal(getConnectCdpCalls(), 1);
+
+    // SharePoint のみ（automation=false, site 非空, account=""）は personal でも 409 SETUP_REQUIRED を維持
+    const spOnlyPatch = await rawRequest("/settings", {
+      method: "PATCH",
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        accountKind: "personal",
+        automation: false,
+        site: "https://example.invalid/sites/team",
+        account: "",
+      }),
+    });
+    assert.equal(spOnlyPatch.status, 200);
+    const connectDenied = await rawRequest("/cdp/connect", {
+      method: "POST",
+      headers: authHeaders,
+    });
+    assert.equal(connectDenied.status, 409);
+    assert.equal(
+      ((await connectDenied.json()) as { code: string }).code,
+      "SETUP_REQUIRED",
+    );
+  });
+
+  test("PATCH /settings returns immediately without waiting for slow driver.status() and emits cdp.status asynchronously (failures swallowed safely)", async (t) => {
+    let resolveStatus!: (s: DriverStatus) => void;
+    let statusCalls = 0;
+    const { db, rawRequest, login } = setupApi(t, {
+      driverStatus: () => {
+        statusCalls++;
+        if (statusCalls === 1) {
+          return new Promise<DriverStatus>((resolve) => {
+            resolveStatus = resolve;
+          });
+        }
+        return Promise.reject(new Error("CDP_UNREACHABLE"));
+      },
+    });
+    const { authHeaders } = await login();
+    const jsonHeaders = { ...authHeaders, "Content-Type": "application/json" };
+
+    // 1) driver.status() が未解決のままでも PATCH /settings は即座に 200 を返す
+    const before1 = db.cursor();
+    const res1 = await rawRequest("/settings", {
+      method: "PATCH",
+      headers: jsonHeaders,
+      body: JSON.stringify({ accountKind: "personal" }),
+    });
+    assert.equal(res1.status, 200);
+    assert.equal(statusCalls, 1);
+    const eventsBeforeResolve = db.since(before1);
+    assert.ok(eventsBeforeResolve.some((e) => e.kind === "settings.changed"));
+    assert.equal(
+      eventsBeforeResolve.some((e) => e.kind === "cdp.status"),
+      false,
+      "cdp.status must not be emitted before driverStatus resolves",
+    );
+
+    // driverStatus 解決後に cdp.status が記録される
+    resolveStatus({ state: "ready", target: "127.0.0.1:9222", openWorkers: 0 });
+    let cdpEvent: { kind: string; body: string } | undefined;
+    for (let i = 0; i < 40 && !cdpEvent; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      cdpEvent = db.since(before1).find((e) => e.kind === "cdp.status");
+    }
+    assert.ok(cdpEvent);
+    assert.equal(JSON.parse(cdpEvent.body).state, "ready");
+
+    // 2) driver.status() が失敗しても設定保存は成功し未処理の拒否を残さない
+    const res2 = await rawRequest("/settings", {
+      method: "PATCH",
+      headers: jsonHeaders,
+      body: JSON.stringify({ accountKind: "work" }),
+    });
+    assert.equal(res2.status, 200);
+    await new Promise((r) => setTimeout(r, 20));
+  });
+
+  test("consecutive PATCH /settings does not let a slow earlier driver.status() overwrite newer cdp.status", async (t) => {
+    let resolveFirst!: (s: DriverStatus) => void;
+    let statusCalls = 0;
+    const { db, rawRequest, login } = setupApi(t, {
+      driverStatus: () => {
+        statusCalls++;
+        if (statusCalls === 1) {
+          return new Promise<DriverStatus>((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return Promise.resolve({
+          state: "ready",
+          target: "https://copilot.cloud.microsoft/chat",
+          openWorkers: 0,
+        });
+      },
+    });
+    const { authHeaders } = await login();
+    const jsonHeaders = { ...authHeaders, "Content-Type": "application/json" };
+
+    const beforeCursor = db.cursor();
+    const patch1 = await rawRequest("/settings", {
+      method: "PATCH",
+      headers: jsonHeaders,
+      body: JSON.stringify({ accountKind: "work", account: "" }),
+    });
+    assert.equal(patch1.status, 200);
+    assert.equal(statusCalls, 1);
+
+    const patch2 = await rawRequest("/settings", {
+      method: "PATCH",
+      headers: jsonHeaders,
+      body: JSON.stringify({ accountKind: "personal", account: "" }),
+    });
+    assert.equal(patch2.status, 200);
+    assert.equal(statusCalls, 2);
+
+    // 2 回目の再評価結果（ready）が先に流れる
+    let cdpEvents = db.since(beforeCursor).filter((e) => e.kind === "cdp.status");
+    for (let i = 0; i < 40 && cdpEvents.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      cdpEvents = db.since(beforeCursor).filter((e) => e.kind === "cdp.status");
+    }
+    assert.equal(cdpEvents.length, 1);
+    assert.equal(JSON.parse(cdpEvents[0].body).state, "ready");
+
+    // 遅れて完了した 1 回目の古い結果（error）が cdp.status を上書きしないこと
+    resolveFirst({
+      state: "error",
+      target: "https://m365.cloud.microsoft/chat",
+      detail: "SETUP_REQUIRED",
+      openWorkers: 0,
+    });
+    await new Promise((r) => setTimeout(r, 30));
+
+    const finalCdpEvents = db
+      .since(beforeCursor)
+      .filter((e) => e.kind === "cdp.status")
+      .map((e) => JSON.parse(e.body).state as string);
+    assert.equal(finalCdpEvents.at(-1), "ready");
+    assert.equal(finalCdpEvents.includes("error"), false);
+  });
+
+  test("formatLaunchUrlLine outputs launch-url only when both COPILOT_HUB_NO_BROWSER=1 and COPILOT_HUB_PRINT_LAUNCH_URL=1", () => {
+    const origin = "http://127.0.0.1:43127";
+    const key = "secret-token-123";
+    assert.equal(
+      formatLaunchUrlLine(origin, key, {
+        COPILOT_HUB_NO_BROWSER: "1",
+        COPILOT_HUB_PRINT_LAUNCH_URL: "1",
+      }),
+      "launch-url http://127.0.0.1:43127/#token=secret-token-123",
+    );
+    assert.equal(
+      formatLaunchUrlLine(origin, key, {
+        COPILOT_HUB_NO_BROWSER: "1",
+      }),
+      null,
+    );
+    assert.equal(
+      formatLaunchUrlLine(origin, key, {
+        COPILOT_HUB_NO_BROWSER: "1",
+        COPILOT_HUB_PRINT_LAUNCH_URL: "0",
+      }),
+      null,
+    );
+    assert.equal(
+      formatLaunchUrlLine(origin, key, {
+        COPILOT_HUB_NO_BROWSER: "1",
+        COPILOT_HUB_PRINT_LAUNCH_URL: "true",
+      }),
+      null,
+    );
+    assert.equal(
+      formatLaunchUrlLine(origin, key, {
+        COPILOT_HUB_PRINT_LAUNCH_URL: "1",
+      }),
+      null,
+    );
+    assert.equal(
+      formatLaunchUrlLine(origin, key, {
+        COPILOT_HUB_NO_BROWSER: "0",
+        COPILOT_HUB_PRINT_LAUNCH_URL: "1",
+      }),
+      null,
+    );
+    assert.equal(formatLaunchUrlLine(origin, key, {}), null);
   });
 });

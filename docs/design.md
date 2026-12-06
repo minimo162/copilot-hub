@@ -1,6 +1,6 @@
-# 設計（v1.0.0）
+# 設計（v1.0.1）
 
-Copilot Hub は、職場の Microsoft 365 Copilot を「窓口 → オーケストレーター → 並列ワーカー」の 3 階層で動かし、回答と長期記憶を端末内で管理するローカルアプリです。Windows x64 の 1 フォルダ（同梱の公式 `node.exe`＋サーバー＋Web 画面）で動き、外部サーバーを持ちません。
+Copilot Hub は、職場の Microsoft 365 Copilot（アカウント種別「個人」では個人の Microsoft アカウントの Copilot）を「窓口 → オーケストレーター → 並列ワーカー」の 3 階層で動かし、回答と長期記憶を端末内で管理するローカルアプリです。Windows x64 の 1 フォルダ（同梱の公式 `node.exe`＋サーバー＋Web 画面）で動き、外部サーバーを持ちません。
 
 ## 1. 構成
 
@@ -80,7 +80,19 @@ copilot-hub/
 
 ワーカーが失敗しても、残りが出揃えば統合へ進み、欠落一覧を渡して回答末尾に「欠落：W3（理由）」を書かせます。全ワーカーが失敗したら run `needs_attention`。
 
-### 2.5 手動フォールバック（レベル 0）
+### 2.5 アカウント種別（v1.0.1）
+
+設定の `accountKind` は `work`（既定）か `personal`。
+
+- `work`：v1.0.0 と同じ。専用 Edge のサインイン先を職場アカウント（メール）と照合し、Copilot が「職場」モードであることを確かめます（`ACCOUNT_MISMATCH`・`WORK_MODE_REQUIRED`）。
+- `personal`：アカウント（メール）は任意で、空でも自動操作できます。「職場」モードは照合しません。アカウントを指定した場合は、メールの一致、または画面の「個人用アカウント」表示で一致とみなします。個人の Copilot で選べるモデルは自動・クイック応答・Think Deeper だけなので、`opus`・`sonnet`・`gpt` の指定は `auto` で実行します（`ModelKey` は増やしません）。
+- どちらでも、SharePoint 同期の前提（職場アカウント＋サイト URL）は変わりません。
+- `m365.cloud.microsoft` と `copilot.cloud.microsoft` は、相互に転送されても同じ Copilot の画面として扱います（`COPILOT_SURFACE_HOSTS`）。
+- 画面は、`personal` のとき上部の状態や設定に「職場アカウント」「職場モード」を前提にした文言を出しません。
+- 個人の Copilot は、回答内のコードブロックを `pre > code` ではなく `div.scriptor-component-code-block`（言語名の見出しと、行ごとの `div[data-line-index]`）で描画します。回答の解析では、この構成を同じ内容の `pre > code` に置き換えてから既存の処理に流します。行の番号が 0 から連続していないブロックは JSON として採用しません。
+- 実機確認：`personal` の自動操作は、接続・照合・添付・ワーカー用ウィンドウの配置・統合までを確認済みです。**未検証**なのは、`personal` のモデル切替と、職場の M365 Copilot の画面での v1.0.1 の追加分です。項目ごとの状況は `docs/setup-guide.md` の「実機での確認状況」の表にまとめます。
+
+### 2.6 手動フォールバック（レベル 0）
 
 自動操作が OFF の run は、各 turn が順に `waiting_user(MANUAL)` になります（準備のできたワーカーはまとめて提示）。画面は「プロンプトをコピー → Copilot の新しいチャットに貼り付けて送信 → 回答を貼り付けて確定」の 3 手順を出し、確定した回答は自動のときと同じ検証（末尾フェンス分離 → Zod）に戻ります。手動の統合プロンプトは新しいチャットに貼れるよう自己完結（依頼原文・添付名・記憶・ワーカー結果入り）にします。自動で止まった turn（`waiting_user`、または run が `needs_attention` で止まったときの現在の段・現在のラウンドの `failed` turn。`ABANDONED`・`PARTIAL_INTEGRATE`・`DEPENDENCY_FAILED` は除く）も同じ手順で続行できます。画面はプロンプトと添付ファイル名を毎回 `GET …/prompt` から取り直し、turn の理由・試行回数が変わったら手順を作り直します（計画修復の依頼に差し替わった後に古いプロンプトを渡さない）。
 
@@ -116,10 +128,10 @@ copilot-hub/
 | `GET /runs/:id/turns/:turnId/prompt`、`POST …/manual-response`、`POST …/decision` | 手動フォールバックと要対応の操作（`retry`・`without_attachments`・`abandon`、run 全体へは `retry`・`integrate_partial`） |
 | `GET /memory/overview`・`/memory/file`・`/memory/list`・`/memory/proposals`、`POST /memory/proposals`・`/memory/proposals/:id/decision` | 長期記憶（§4） |
 | `GET /sync/status`、`POST /sync`・`/sync/init-folders`・`/sync/conflicts/:id/resolve` | SharePoint 同期（未設定なら 409 `SYNC_NOT_CONFIGURED`） |
-| `GET/PATCH /settings` | 自動操作・職場アカウント・Copilot URL・CDP ポート・既定の同時上限・SharePoint のサイト/ライブラリ/基点フォルダー。旧版の保存値は欠けたキーを既定値で補って読む |
-| `GET /events` | SSE（`Last-Event-ID` または `after` から再開）：`thread.updated`・`run.snapshot`・`message.snapshot`・`attachment.updated`・`memory.proposal`・`memory.changed`・`sync.status`・`cdp.status`。全て `{v:1,…}` |
+| `GET/PATCH /settings` | 自動操作・アカウント種別（`work`／`personal`）・アカウント・Copilot URL・CDP ポート・既定の同時上限・SharePoint のサイト/ライブラリ/基点フォルダー。旧版の保存値は欠けたキーを既定値で補って読む（`accountKind` は `work`） |
+| `GET /events` | SSE（`Last-Event-ID` または `after` から再開）：`thread.updated`・`run.snapshot`・`message.snapshot`・`attachment.updated`・`memory.proposal`・`memory.changed`・`sync.status`・`cdp.status`・`settings.changed`（`PATCH /settings` の成功時）。全て `{v:1,…}` |
 
-画面は状態を持たず、スナップショットと SSE だけで復元します（F5 で同じ場所に戻る。URL は `#/t/<id>`・`#/memory`・`#/settings`）。下書き（本文・添付 ID）はスレッド別に `sessionStorage` に置きます。`run.snapshot` にはプロンプト全文とワーカー出力全文を含めません（出力は `message.snapshot`、プロンプトは個別に取得）。
+画面は状態を持たず、スナップショットと SSE だけで復元します（F5 で同じ場所に戻る。URL は `#/t/<id>`・`#/memory`・`#/settings`）。`settings.changed` を受けたら設定とヘルスを取り直し、上部の状態（手動モード・アカウント・接続）と設定画面の基準値を読み込みなしで更新します。設定画面の未保存の編集は上書きせず、触っていない項目だけを新しい値にします（取り直しの応答が前後したら後から始めた取得を残す）。下書き（本文・添付 ID）はスレッド別に `sessionStorage` に置きます。`run.snapshot` にはプロンプト全文とワーカー出力全文を含めません（出力は `message.snapshot`、プロンプトは個別に取得）。
 
 ## 6. 保存と移行
 
@@ -130,7 +142,7 @@ copilot-hub/
 
 - `127.0.0.1` だけで待ち受け、`Host` と `Origin` を完全一致で照合します。起動トークンは URL フラグメントで一度だけ渡し、交換後は消します（60 秒で失効）。以後は HttpOnly・SameSite=Strict の Cookie と CSRF トークン。
 - CSP `default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`。画面はインラインのスクリプトとスタイル属性を使いません（初期テーマは外部の `/theme.js`）。Markdown は生 HTML を表示せず、リンクは http(s) だけ。
-- Copilot 画面の操作は、自己完結した固定の関数に引数を渡す `Runtime.callFunctionOn` だけで行い、文字列連結の `evaluate` はしません。操作するのは専用プロファイルの Edge だけで、起動引数とプロファイルを照合します。
+- Copilot 画面の操作は、自己完結した固定の関数に引数を渡す `Runtime.callFunctionOn` だけで行い、文字列連結の `evaluate` はしません。操作するのは専用プロファイルの Edge だけで、起動引数とプロファイルを照合します。プロファイルは既定 `%LOCALAPPDATA%\copilot-hub\edge-profile` で、`COPILOT_HUB_EDGE_PROFILE_DIR`（絶対パス）で変えられます。`COPILOT_HUB_EDGE_DISABLE_EXTENSIONS=1` のときだけ `--disable-extensions` を足します。`COPILOT_HUB_NO_BROWSER=1` と `COPILOT_HUB_PRINT_LAUNCH_URL=1` の併用時は、起動リンク（一度きりのトークン付き）を標準出力に 1 行出します。
 - 依存ファイルに職場のドメイン・メールアドレス・認証情報を書きません。`npm run release:verify` の公開輸送スキャンが、リポジトリと配布 ZIP に実テナント名・例示ドメイン・メールアドレス・Windows の実ユーザーパス・秘密らしき文字列が無いことを確かめます。
 
 ## 8. 品質ゲート

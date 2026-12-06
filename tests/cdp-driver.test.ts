@@ -851,3 +851,312 @@ test("ワーカー並列ウィンドウ配置・個別 close・closeAllWorkers �
   assert.ok(statuses.includes("ready"));
   void w2;
 });
+
+test("読み込み前（about:blank・readyState未完了・非Copilot面）は connecting 扱いとし work_mode_required/account_mismatch を出さない", async () => {
+  const clock = new VirtualClock();
+  const states: Array<Partial<ScreenStateResult>> = [
+    { ready: false, url: "about:blank", workModeOk: false, accountStatus: "pending" },
+    { ready: false, url: "edge://newtab/", workModeOk: false, accountStatus: "pending" },
+    {
+      ready: false,
+      url: "https://m365.cloud.microsoft/chat",
+      readyState: "loading",
+      workModeOk: false,
+      accountStatus: "mismatch",
+    },
+    {
+      ready: false,
+      url: "https://www.office.com/sso-hop",
+      originMatches: false,
+      readyState: "complete",
+      workModeOk: false,
+      accountStatus: "mismatch",
+    },
+    {
+      ready: true,
+      url: "https://m365.cloud.microsoft/chat",
+      originMatches: true,
+      readyState: "complete",
+      workModeOk: true,
+      accountStatus: "ok",
+    },
+  ];
+  let idx = 0;
+  const env = createFakeEnvironment(clock, {
+    screenState: () => states[Math.min(idx++, states.length - 1)],
+    replyScript: ({ sendCount }) => ({
+      count: sendCount,
+      generating: false,
+      copyReady: true,
+      text: "読み込み完了後の応答",
+      answerHtml: "<p>読み込み完了後の応答</p>",
+    }),
+  });
+  const driver = createCopilotDriver({
+    settings: () => baseSettings,
+    configDir: process.cwd() + "/config",
+    transport: env.transport,
+    clock,
+    selectors: defaultSelectorsConfig(),
+    modelsConfig: defaultModelsConfig(),
+  });
+
+  // 最初の 4 状態はいずれも connecting（work_mode_required や account_mismatch にならない）
+  for (let i = 0; i < 4; i++) {
+    const st = await driver.status();
+    assert.equal(st.state, "connecting", `poll #${i} should be connecting`);
+  }
+  // 5 回目で ready
+  assert.equal((await driver.status()).state, "ready");
+
+  // launch ゲートも読み込み途中の状態を経由してそのまま通る
+  idx = 0;
+  const session = await driver.open("orchestrator", 0, 1);
+  const res = await session.turn(
+    { prompt: "起動直後テスト", model: "auto", attachments: [], expectedTurnIndex: 1 },
+    makeHooks().hooks,
+  );
+  assert.equal(res.html, "<p>読み込み完了後の応答</p>");
+  await session.close();
+});
+
+test("personal モード＋account 空＋m365→copilot.cloud 転送タブで ready・ターン完走", async () => {
+  const clock = new VirtualClock();
+  const redirectedUrl =
+    "https://copilot.cloud.microsoft/chat?es=SSR&redirfrom=userTypeCookie&redirfrom=mcmToCcm";
+  const personalSettings = settingsSchema.parse({
+    automation: true,
+    accountKind: "personal",
+    account: "",
+    copilotUrl: "https://m365.cloud.microsoft/chat",
+  });
+  const env = createFakeEnvironment(clock, {
+    url: redirectedUrl,
+    screenState: () => ({
+      ready: true,
+      originMatches: true,
+      readyState: "complete",
+      accountStatus: "skip",
+      workModeOk: true,
+      workModeAmbiguous: false,
+      url: redirectedUrl,
+    }),
+    replyScript: ({ sendCount }) => ({
+      count: sendCount,
+      generating: false,
+      copyReady: true,
+      url: "https://copilot.cloud.microsoft/chat/conversation/4c510778-c225-48e6-8acd-4c76412b6ca9",
+      conversation: "4c510778-c225-48e6-8acd-4c76412b6ca9",
+      text: "個人面の応答",
+      answerHtml: "<p>個人面の応答</p>",
+    }),
+  });
+
+  const driver = createCopilotDriver({
+    settings: () => personalSettings,
+    configDir: process.cwd() + "/config",
+    transport: env.transport,
+    clock,
+    selectors: defaultSelectorsConfig(),
+    modelsConfig: defaultModelsConfig(),
+  });
+
+  // account 空でも SETUP_REQUIRED にならず、m365→copilot.cloud 転送タブを検出して ready
+  const st = await driver.status();
+  assert.equal(st.state, "ready");
+  assert.equal(st.target, redirectedUrl);
+
+  const session = await driver.open("orchestrator", 0, 1);
+  const res = await session.turn(
+    { prompt: "個人面テスト", model: "auto", attachments: [], expectedTurnIndex: 1 },
+    makeHooks().hooks,
+  );
+  assert.equal(res.html, "<p>個人面の応答</p>");
+  assert.equal(res.conversation, "4c510778-c225-48e6-8acd-4c76412b6ca9");
+  await session.close();
+});
+
+test("work モード：入力欄未表示（!ready）でも complete 後の account_mismatch／work_mode_required を返し、readyState 未完了でも ready 画面は遅延しない", async () => {
+  const clock = new VirtualClock();
+  const states: Array<Partial<ScreenStateResult>> = [
+    // 1) complete 済み・入力欄なし・アカウント不一致 → account_mismatch
+    {
+      ready: false,
+      inputVisible: false,
+      url: "https://m365.cloud.microsoft/chat",
+      originMatches: true,
+      readyState: "complete",
+      accountStatus: "mismatch",
+      workModeOk: true,
+    },
+    // 2) complete 済み・入力欄なし・職場モード未選択 → work_mode_required
+    {
+      ready: false,
+      inputVisible: false,
+      url: "https://m365.cloud.microsoft/chat",
+      originMatches: true,
+      readyState: "complete",
+      accountStatus: "ok",
+      workModeOk: false,
+    },
+    // 3) readyState=interactive だが入力欄あり＋照合OK → 遅延せず即 ready
+    {
+      ready: true,
+      inputVisible: true,
+      url: "https://m365.cloud.microsoft/chat",
+      originMatches: true,
+      readyState: "interactive",
+      accountStatus: "ok",
+      workModeOk: true,
+    },
+  ];
+  let idx = 0;
+  const env = createFakeEnvironment(clock, {
+    screenState: () => states[Math.min(idx++, states.length - 1)],
+    replyScript: ({ sendCount }) => ({
+      count: sendCount,
+      generating: false,
+      copyReady: true,
+      text: "interactiveのまま即完了",
+      answerHtml: "<p>interactiveのまま即完了</p>",
+    }),
+  });
+  const driver = createCopilotDriver({
+    settings: () => baseSettings,
+    configDir: process.cwd() + "/config",
+    transport: env.transport,
+    clock,
+    selectors: defaultSelectorsConfig(),
+    modelsConfig: defaultModelsConfig(),
+  });
+
+  assert.equal((await driver.status()).state, "account_mismatch");
+  assert.equal((await driver.status()).state, "work_mode_required");
+  assert.equal((await driver.status()).state, "ready");
+
+  // waitScreenReady も readyState=interactive のまま即通過（60秒待って UNKNOWN_DOM にならない）
+  const start = clock.now();
+  const session = await driver.open("orchestrator", 0, 1);
+  const res = await session.turn(
+    { prompt: "interactive ready テスト", model: "auto", attachments: [], expectedTurnIndex: 1 },
+    makeHooks().hooks,
+  );
+  assert.equal(res.html, "<p>interactiveのまま即完了</p>");
+  assert.ok(clock.now() - start < 10_000);
+  await session.close();
+});
+
+test("personal モード＋account 指定あり：照合要素が見つからない間は pending（connecting）のままタイムアウトで ACCOUNT_MISMATCH", async () => {
+  const clock = new VirtualClock();
+  const personalWithAccount = settingsSchema.parse({
+    automation: true,
+    accountKind: "personal",
+    account: "user@example.invalid",
+    copilotUrl: "https://m365.cloud.microsoft/chat",
+  });
+  const env = createFakeEnvironment(clock, {
+    url: "https://copilot.cloud.microsoft/chat",
+    screenState: () => ({
+      ready: true,
+      originMatches: true,
+      readyState: "complete",
+      accountStatus: "pending",
+      workModeOk: true,
+      workModeAmbiguous: false,
+      url: "https://copilot.cloud.microsoft/chat",
+    }),
+    replyScript: () => ({ count: 0 }),
+  });
+  const driver = createCopilotDriver({
+    settings: () => personalWithAccount,
+    configDir: process.cwd() + "/config",
+    transport: env.transport,
+    clock,
+    selectors: defaultSelectorsConfig(),
+    modelsConfig: defaultModelsConfig(),
+  });
+
+  assert.equal((await driver.status()).state, "connecting");
+  const session = await driver.open("orchestrator", 0, 1);
+  await assert.rejects(
+    session.turn(
+      { prompt: "照合待ちタイムアウト", model: "auto", attachments: [], expectedTurnIndex: 1 },
+      makeHooks().hooks,
+    ),
+    { code: "ACCOUNT_MISMATCH" },
+  );
+  await session.close();
+});
+
+test("status() の並行実行：遅れて完了した古い評価が onStatus と重複抑止キーを汚さない", async () => {
+  const clock = new VirtualClock();
+  const workEmptyAccount = settingsSchema.parse({
+    automation: true,
+    accountKind: "work",
+    account: "",
+    copilotUrl: "https://m365.cloud.microsoft/chat",
+  });
+  const personalReady = settingsSchema.parse({
+    automation: true,
+    accountKind: "personal",
+    account: "",
+    copilotUrl: "https://m365.cloud.microsoft/chat",
+  });
+  let currentSettings = workEmptyAccount;
+  const env = createFakeEnvironment(clock, {
+    url: "https://copilot.cloud.microsoft/chat",
+    screenState: () => ({
+      ready: true,
+      originMatches: true,
+      readyState: "complete",
+      accountStatus: "skip",
+      workModeOk: true,
+      workModeAmbiguous: false,
+      url: "https://copilot.cloud.microsoft/chat",
+    }),
+    replyScript: () => ({ count: 0 }),
+  });
+
+  let releaseFirstTargets!: () => void;
+  let listCalls = 0;
+  const emitted: string[] = [];
+  const driver = createCopilotDriver({
+    settings: () => currentSettings,
+    configDir: process.cwd() + "/config",
+    onStatus: (s) => emitted.push(s.state),
+    transport: {
+      ...env.transport,
+      async listTargets(settings) {
+        listCalls++;
+        if (listCalls === 1) {
+          await new Promise<void>((resolve) => {
+            releaseFirstTargets = resolve;
+          });
+        }
+        return env.transport.listTargets(settings);
+      },
+    },
+    clock,
+    selectors: defaultSelectorsConfig(),
+    modelsConfig: defaultModelsConfig(),
+  });
+
+  // 1 回目（work + account 空 -> error）を開始した直後に 2 回目（personal -> ready）を実行
+  const firstPromise = driver.status();
+  currentSettings = personalReady;
+  const second = await driver.status();
+  assert.equal(second.state, "ready");
+  assert.deepEqual(emitted, ["ready"]);
+
+  // 1 回目が遅れて完了しても onStatus は発火せず、重複抑止キーも "ready" のまま
+  releaseFirstTargets();
+  const first = await firstPromise;
+  assert.equal(first.state, "error");
+  assert.deepEqual(emitted, ["ready"]);
+
+  // 後続の正当な error 遷移は重複抑止キーに邪魔されず onStatus に届く
+  currentSettings = workEmptyAccount;
+  const third = await driver.status();
+  assert.equal(third.state, "error");
+  assert.deepEqual(emitted, ["ready", "error"]);
+});

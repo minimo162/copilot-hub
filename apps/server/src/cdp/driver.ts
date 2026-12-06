@@ -1,4 +1,8 @@
-import type { ModelKey, Settings } from "@hub/contracts";
+import {
+  sameCopilotSurface,
+  type ModelKey,
+  type Settings,
+} from "@hub/contracts";
 import type {
   CopilotDriver,
   CopilotSession,
@@ -18,7 +22,12 @@ import {
   type ModelsConfig,
   type SelectorsConfig,
 } from "./config";
-import { CopilotTurnSession, readScreenState } from "./copilot";
+import {
+  CopilotTurnSession,
+  isDocumentLoading,
+  isUnloadedTabUrl,
+  readScreenState,
+} from "./copilot";
 import { domReadWorkArea } from "./dom";
 import { DEFAULT_WORK_AREA, layoutWindows, type WorkArea } from "./layout";
 import { ModelExhaustionTracker } from "./models";
@@ -87,8 +96,10 @@ export function createCopilotDriver(deps: CopilotDriverDeps): CopilotDriver {
   let orchestratorTargetId: string | null = null;
   const workerTargets = new Map<string, { page?: PageTransport }>();
   let lastStatusKey = "";
+  let statusSeq = 0;
 
-  const emitStatus = (s: DriverStatus): DriverStatus => {
+  const emitStatus = (s: DriverStatus, seq: number): DriverStatus => {
+    if (seq !== statusSeq) return s;
     const key = `${s.state}|${s.target}|${s.detail ?? ""}|${s.openWorkers ?? 0}`;
     if (key !== lastStatusKey) {
       lastStatusKey = key;
@@ -153,6 +164,8 @@ export function createCopilotDriver(deps: CopilotDriverDeps): CopilotDriver {
 
   const status = async (): Promise<DriverStatus> => {
     const settings = deps.settings();
+    const seq = ++statusSeq;
+    const emit = (s: DriverStatus): DriverStatus => emitStatus(s, seq);
     const openWorkers = workerTargets.size;
 
     let targets: Target[];
@@ -160,21 +173,21 @@ export function createCopilotDriver(deps: CopilotDriverDeps): CopilotDriver {
       targets = await transport.listTargets(settings);
     } catch (err) {
       if (err instanceof Fault && err.code === "CDP_PROFILE_MISMATCH") {
-        return emitStatus({
+        return emit({
           state: "profile_mismatch",
           target: "",
           openWorkers,
         });
       }
-      return emitStatus({
+      return emit({
         state: "offline",
         target: "",
         openWorkers,
       });
     }
 
-    if (!settings.account.trim()) {
-      return emitStatus({
+    if (settings.accountKind !== "personal" && !settings.account.trim()) {
+      return emit({
         state: "error",
         target: settings.copilotUrl,
         detail: "SETUP_REQUIRED",
@@ -193,7 +206,7 @@ export function createCopilotDriver(deps: CopilotDriverDeps): CopilotDriver {
         : undefined);
 
     if (!orchTarget) {
-      return emitStatus({
+      return emit({
         state: "connecting",
         target: settings.copilotUrl,
         detail: "NO_COPILOT_TAB",
@@ -205,41 +218,68 @@ export function createCopilotDriver(deps: CopilotDriverDeps): CopilotDriver {
     try {
       page = await transport.connectTarget(settings, orchTarget);
       const st = await readScreenState(page, settings, selectors);
+      const targetUrl = st.url || orchTarget.url;
+      if (isUnloadedTabUrl(targetUrl)) {
+        return emit({
+          state: "connecting",
+          target: targetUrl,
+          openWorkers,
+        });
+      }
       if (st.signinRequired && !st.inputVisible) {
-        return emitStatus({
+        return emit({
           state: "signin_required",
-          target: st.url || orchTarget.url,
+          target: targetUrl,
+          openWorkers,
+        });
+      }
+      if (!sameCopilotSurface(targetUrl, settings.copilotUrl)) {
+        return emit({
+          state: "connecting",
+          target: targetUrl,
+          openWorkers,
+        });
+      }
+      if (
+        st.ready &&
+        (st.accountStatus === "ok" || st.accountStatus === "skip") &&
+        st.workModeOk &&
+        !st.workModeAmbiguous
+      ) {
+        return emit({
+          state: openWorkers > 0 ? "busy" : "ready",
+          target: targetUrl,
+          openWorkers,
+        });
+      }
+      if (isDocumentLoading(st)) {
+        return emit({
+          state: "connecting",
+          target: targetUrl,
           openWorkers,
         });
       }
       if (st.accountStatus === "mismatch") {
-        return emitStatus({
+        return emit({
           state: "account_mismatch",
-          target: st.url || orchTarget.url,
+          target: targetUrl,
           openWorkers,
         });
       }
       if (!st.workModeOk) {
-        return emitStatus({
+        return emit({
           state: "work_mode_required",
-          target: st.url || orchTarget.url,
+          target: targetUrl,
           openWorkers,
         });
       }
-      if (st.ready && (st.accountStatus === "ok" || st.accountStatus === "skip")) {
-        return emitStatus({
-          state: openWorkers > 0 ? "busy" : "ready",
-          target: st.url || orchTarget.url,
-          openWorkers,
-        });
-      }
-      return emitStatus({
+      return emit({
         state: "connecting",
-        target: st.url || orchTarget.url,
+        target: targetUrl,
         openWorkers,
       });
     } catch {
-      return emitStatus({
+      return emit({
         state: "offline",
         target: orchTarget.url,
         openWorkers,

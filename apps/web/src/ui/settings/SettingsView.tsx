@@ -1,18 +1,21 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { FolderPlus, LoaderCircle, Monitor, Moon, Plug, Save, Sun, Check, Unplug } from "lucide-react";
 import {
+  ACCOUNT_KINDS,
   ALLOWED_COPILOT_HOSTS,
   CONCURRENCY_VALUES,
   settingsPatchSchema,
+  type AccountKind,
   type DriverState,
   type Settings,
   type SettingsPatch,
   type SyncInitFoldersResponse,
 } from "@hub/contracts";
-import { apiErrorText, type Tone } from "../../lib/labels";
+import type { Tone } from "../../lib/labels";
 import { syncSetupMissing } from "../../lib/memory";
-import { HubApiError } from "../../runtime/api";
-import { AsyncButton, BusyGroup, InlineError, useActions } from "../common/parts";
+import { ACCOUNT_KIND_LABELS, PERSONAL_COPILOT_URL, accountFieldCopy, rebaseForm, sameSettings, syncSetupNote } from "../../lib/settings";
+import { errorText } from "../common/errors";
+import { AsyncButton, BusyGroup, InlineError, useActions, useGroupBusy } from "../common/parts";
 
 export type ThemeChoice = "auto" | "light" | "dark";
 
@@ -51,6 +54,7 @@ export function fieldErrors(patch: SettingsPatch): Partial<Record<keyof Settings
   const msg: Partial<Record<keyof Settings, string>> = {};
   const text: Record<keyof Settings, string> = {
     automation: "ON か OFF を選んでください",
+    accountKind: "職場（M365）か個人を選んでください",
     account: "256 字以内で入力してください",
     copilotUrl: `https:// で始まる ${ALLOWED_COPILOT_HOSTS.join("・")} の URL を入力してください`,
     cdpPort: "1024〜65535 の整数を入力してください",
@@ -67,7 +71,13 @@ export function fieldErrors(patch: SettingsPatch): Partial<Record<keyof Settings
 }
 
 /** SharePoint 節に出す専用 Edge の状態（未接続／サインインが必要／接続中 ほか） */
-export function edgeStateForSync(state: DriverState | null): { text: string; tone: Tone; open: boolean } {
+export function edgeStateForSync(state: DriverState | null, kind: AccountKind = "work"): { text: string; tone: Tone; open: boolean } {
+  // 個人モードでは職場モード・職場アカウントの照合をしない（サーバー C2）
+  if (kind === "personal" && state === "account_mismatch") return { text: "アカウントが不一致（専用 Edge のサインイン先を確認）", tone: "warn", open: false };
+  if (kind === "personal" && state === "work_mode_required") return { text: "接続中", tone: "ok", open: false };
+  // 個人モードの自動操作は個人の Microsoft アカウントでサインインする（SharePoint を使うときの職場アカウントは下の案内で別に出す）
+  if (kind === "personal" && state === "signin_required")
+    return { text: "サインインが必要（専用 Edge で Microsoft アカウントにサインイン）", tone: "warn", open: false };
   switch (state) {
     case "ready":
     case "busy":
@@ -124,7 +134,30 @@ function Row({ label, hint, error, htmlFor, children }: { label: string; hint?: 
   );
 }
 
-export function SettingsView({ version, device, dataDir, cdpState }: { version: string; device: string; dataDir: string; cdpState: DriverState | null }) {
+/** BusyGroup の中の普通のボタン（群のどれかが通信中なら無効） */
+function GroupButton({ className, onClick, children }: { className: string; onClick: () => void; children: ReactNode }) {
+  const busy = useGroupBusy();
+  return (
+    <button type="button" className={className} disabled={busy} onClick={onClick}>
+      {children}
+    </button>
+  );
+}
+
+export function SettingsView({
+  version,
+  device,
+  dataDir,
+  cdpState,
+  stored,
+}: {
+  version: string;
+  device: string;
+  dataDir: string;
+  cdpState: DriverState | null;
+  /** ストアが持つ保存済み設定（`settings.changed` で取り直される）。変わったら基準値だけ載せ替える */
+  stored: Settings | null;
+}) {
   const actions = useActions();
   const [base, setBase] = useState<Settings | null>(null);
   const [form, setForm] = useState<Settings | null>(null);
@@ -135,6 +168,15 @@ export function SettingsView({ version, device, dataDir, cdpState }: { version: 
   const [folders, setFolders] = useState<SyncInitFoldersResponse | null>(null);
   const [spError, setSpError] = useState<string | null>(null);
   const ids = { account: useId(), url: useId(), port: useId(), site: useId(), lib: useId(), base: useId() };
+  // 外から設定が変わったら（API・別タブ・自分の保存）、未保存の編集は保ったまま基準値を載せ替える
+  const [seen, setSeen] = useState<Settings | null>(stored);
+  if (stored !== seen) {
+    setSeen(stored);
+    if (stored && base && form && !sameSettings(stored, base)) {
+      setBase(stored);
+      setForm(rebaseForm(base, form, stored));
+    }
+  }
 
   useEffect(() => {
     let alive = true;
@@ -146,7 +188,7 @@ export function SettingsView({ version, device, dataDir, cdpState }: { version: 
         setForm(s);
       })
       .catch((e: unknown) => {
-        if (alive) setLoadError(e instanceof HubApiError ? apiErrorText(e.code) : String(e));
+        if (alive) setLoadError(errorText(e));
       });
     return () => {
       alive = false;
@@ -186,8 +228,11 @@ export function SettingsView({ version, device, dataDir, cdpState }: { version: 
   // SharePoint の操作は「保存済み」の職場アカウントとサイト URL の両方が要る（サーバーは片方でも欠けると SETUP_REQUIRED）
   const spMissing = syncSetupMissing(base.account, base.site);
   const spReady = spMissing.length === 0;
-  const edge = edgeStateForSync(cdpState);
-  const errText = (e: unknown) => (e instanceof HubApiError ? apiErrorText(e.code) : e instanceof Error ? e.message : String(e));
+  const kind = form.accountKind;
+  const personal = kind === "personal";
+  const accountCopy = accountFieldCopy(kind);
+  const edge = edgeStateForSync(cdpState, base.accountKind);
+  const spNote = syncSetupNote(kind, base.account, base.site, dirty);
 
   return (
     <div className="settings-wrap">
@@ -208,10 +253,48 @@ export function SettingsView({ version, device, dataDir, cdpState }: { version: 
                 </button>
               </div>
             </Row>
-            <Row label="職場アカウント" hint="専用 Edge のサインイン先と照合します。" htmlFor={ids.account} error={errors.account}>
+            <Row
+              label="アカウント種別"
+              hint={
+                personal
+                  ? "個人の Microsoft アカウントで使う Copilot です。「職場」モードの照合をしません。選べるモデルは自動・クイック応答・Think Deeper だけで、Claude・GPT を指定した依頼は自動で実行します。"
+                  : undefined
+              }
+              error={errors.accountKind}
+            >
+              <div className="seg" role="group" aria-label="アカウント種別">
+                {ACCOUNT_KINDS.map((k) => (
+                  <button type="button" key={k} aria-pressed={kind === k} onClick={() => set("accountKind", k)}>
+                    {ACCOUNT_KIND_LABELS[k]}
+                  </button>
+                ))}
+              </div>
+            </Row>
+            <Row label={accountCopy.label} hint={accountCopy.hint} htmlFor={ids.account} error={errors.account}>
               <input id={ids.account} className="input" value={form.account} maxLength={256} autoComplete="off" onChange={(e) => set("account", e.target.value)} />
             </Row>
-            <Row label="Copilot の URL" hint={`使えるのは ${ALLOWED_COPILOT_HOSTS.join("・")} のみです。`} htmlFor={ids.url} error={errors.copilotUrl}>
+            <Row
+              label="Copilot の URL"
+              hint={
+                personal ? (
+                  <>
+                    個人アカウントでは <code>{PERSONAL_COPILOT_URL}</code> を使います（m365.cloud.microsoft から転送された画面も同じ Copilot として扱います）。
+                    {form.copilotUrl !== PERSONAL_COPILOT_URL ? (
+                      <>
+                        {" "}
+                        <button type="button" className="inline-link" onClick={() => set("copilotUrl", PERSONAL_COPILOT_URL)}>
+                          この URL を入れる
+                        </button>
+                      </>
+                    ) : null}
+                  </>
+                ) : (
+                  `使えるのは ${ALLOWED_COPILOT_HOSTS.join("・")} のみです。`
+                )
+              }
+              htmlFor={ids.url}
+              error={errors.copilotUrl}
+            >
               <input id={ids.url} className="input mono" value={form.copilotUrl} inputMode="url" onChange={(e) => set("copilotUrl", e.target.value)} />
             </Row>
             <Row label="CDP ポート" hint="1024〜65535" htmlFor={ids.port} error={errors.cdpPort}>
@@ -239,7 +322,11 @@ export function SettingsView({ version, device, dataDir, cdpState }: { version: 
 
           <Section
             title="SharePoint 同期（任意）"
-            desc="サイト URL が空欄なら、長期記憶はこの端末だけで完結します。同期するには、職場アカウントとサイト URL を保存 → 専用 Edge を開いてサインイン → フォルダー初期化 の順に進めます。"
+            desc={
+              personal
+                ? "サイト URL が空欄なら、長期記憶はこの端末だけで完結します。SharePoint 同期は職場アカウントが前提で、個人の Microsoft アカウントだけでは使えません。"
+                : "サイト URL が空欄なら、長期記憶はこの端末だけで完結します。同期するには、職場アカウントとサイト URL を保存 → 専用 Edge を開いてサインイン → フォルダー初期化 の順に進めます。"
+            }
           >
             <Row label="サイト URL" hint="例：https://（会社のSharePoint）/sites/（チーム名）" htmlFor={ids.site} error={errors.site}>
               <input id={ids.site} className="input mono" value={form.site} inputMode="url" placeholder="空欄＝ローカルのみ" onChange={(e) => set("site", e.target.value.trim())} />
@@ -276,7 +363,7 @@ export function SettingsView({ version, device, dataDir, cdpState }: { version: 
                         try {
                           await actions.connectCdp();
                         } catch (e) {
-                          setSpError(errText(e));
+                          setSpError(errorText(e));
                         }
                       }}
                     />
@@ -296,7 +383,7 @@ export function SettingsView({ version, device, dataDir, cdpState }: { version: 
                   try {
                     setFolders(await actions.initFolders());
                   } catch (e) {
-                    setSpError(errText(e));
+                    setSpError(errorText(e));
                   }
                 }}
               />
@@ -306,17 +393,9 @@ export function SettingsView({ version, device, dataDir, cdpState }: { version: 
                 </p>
               ) : null}
             </Row>
-            {!spReady && base.site !== "" ? (
+            {spNote ? (
               <p className="sp-need" role="note">
-                {spMissing.join("と")}を保存すると、専用 Edge を開いてフォルダーを初期化できます。
-              </p>
-            ) : !spReady ? (
-              <p className="sp-need" role="note">
-                同期する場合は、上の「職場アカウント」とサイト URL を保存してから、専用 Edge を開いてサインイン → フォルダーを初期化 の順に進めます。
-              </p>
-            ) : dirty ? (
-              <p className="sp-need" role="note">
-                先に変更を保存してください。
+                {spNote}
               </p>
             ) : null}
             <InlineError message={spError} />
@@ -370,7 +449,7 @@ export function SettingsView({ version, device, dataDir, cdpState }: { version: 
       <div className="savebar">
         <div className="col savebar-in">
           <span className="savebar-state" aria-live="polite">
-            {saved ? (
+            {saved && !dirty ? (
               <span className="st ok">
                 <Check aria-hidden="true" />
                 <span>保存しました</span>
@@ -382,29 +461,35 @@ export function SettingsView({ version, device, dataDir, cdpState }: { version: 
             )}
           </span>
           <InlineError message={saveError} />
-          {dirty ? (
-            <button type="button" className="btn ghost" onClick={() => setForm(base)}>
-              元に戻す
-            </button>
-          ) : null}
-          <AsyncButton
-            className={dirty && valid ? "btn primary" : "btn"}
-            icon={<Save aria-hidden="true" />}
-            label="保存"
-            busyLabel="保存中"
-            disabled={!dirty || !valid}
-            onRun={async () => {
-              setSaveError(null);
-              try {
-                const s = await actions.saveSettings(patch);
-                setBase(s);
-                setForm(s);
-                setSaved(true);
-              } catch (e) {
-                setSaveError(e instanceof HubApiError ? apiErrorText(e.code) : String(e));
-              }
-            }}
-          />
+          {/* 「元に戻す」と「保存」は同じ対象（未保存の変更）への操作：busy を 1 つ共有する */}
+          <BusyGroup>
+            {dirty ? (
+              <GroupButton className="btn ghost" onClick={() => setForm(base)}>
+                元に戻す
+              </GroupButton>
+            ) : null}
+            <AsyncButton
+              className={dirty && valid ? "btn primary" : "btn"}
+              icon={<Save aria-hidden="true" />}
+              label="保存"
+              busyLabel="保存中"
+              disabled={!dirty || !valid}
+              onRun={async () => {
+                setSaveError(null);
+                // 送った値。保存中に編集された項目は、応答で消さずに新しい基準値の上へ載せ直す
+                const sent = form;
+                try {
+                  const next = await actions.saveSettings(patch);
+                  setBase(next);
+                  setForm((cur) => (cur ? rebaseForm(sent, cur, next) : next));
+                  // 「保存しました」は未保存の差分が残っていないときだけ出す（表示側で dirty と組み合わせる）
+                  setSaved(true);
+                } catch (e) {
+                  setSaveError(errorText(e));
+                }
+              }}
+            />
+          </BusyGroup>
         </div>
       </div>
     </div>

@@ -1,4 +1,9 @@
-import type { ModelKey, Settings } from "@hub/contracts";
+import {
+  COPILOT_SURFACE_HOSTS,
+  sameCopilotSurface,
+  type ModelKey,
+  type Settings,
+} from "@hub/contracts";
 import type {
   CopilotSession,
   SessionKind,
@@ -101,6 +106,29 @@ export interface SessionContext {
   fileSizeBytes?: (path: string) => number;
 }
 
+export function isUnloadedTabUrl(url: string): boolean {
+  const u = url.trim().toLowerCase();
+  return (
+    !u ||
+    u === "about:blank" ||
+    u.startsWith("about:") ||
+    u.startsWith("edge://") ||
+    u.startsWith("chrome://")
+  );
+}
+
+export function isDocumentLoading(st: ScreenStateResult): boolean {
+  return st.readyState !== undefined && st.readyState !== "complete";
+}
+
+export function isScreenLoading(
+  st: ScreenStateResult,
+  fallbackUrl = "",
+): boolean {
+  const url = st.url || fallbackUrl;
+  return isUnloadedTabUrl(url) || isDocumentLoading(st);
+}
+
 export async function readScreenState(
   page: PageTransport,
   settings: Settings,
@@ -111,6 +139,10 @@ export async function readScreenState(
     fileSelectors: [...selectors.fileInput, ...selectors.fileInputFallback],
     modeSelectors: selectors.mode,
     accountSelectors: selectors.account,
+    accountPersonalSelectors: selectors.accountPersonal,
+    accountKind: settings.accountKind,
+    modelSwitcherSelectors: selectors.modelSwitcher,
+    surfaceHosts: [...COPILOT_SURFACE_HOSTS],
     copilotUrl: settings.copilotUrl,
     homePathRegex: selectors.newChatPathRegex,
     account: settings.account,
@@ -147,6 +179,7 @@ async function readFreshProbe(
     userSelector: selectors.user.join(","),
     copilotUrl: settings.copilotUrl,
     homePathRegex: selectors.newChatPathRegex,
+    surfaceHosts: [...COPILOT_SURFACE_HOSTS],
   });
   let replies = -1;
   try {
@@ -218,15 +251,17 @@ async function waitScreenReady(
     }
 
     if (last) {
-      if (last.ready) {
-        if (last.accountStatus === "mismatch") {
-          return {
-            ok: false,
-            signinRequired: false,
-            state: last,
-            faultCode: "ACCOUNT_MISMATCH",
-          };
-        }
+      if (isUnloadedTabUrl(last.url || "")) {
+        await clock.sleep(COPILOT_TIMINGS.screenReadyPollMs);
+        continue;
+      }
+
+      const loadingDoc = isDocumentLoading(last);
+      const onSurface =
+        last.originMatches &&
+        sameCopilotSurface(last.url || settings.copilotUrl, settings.copilotUrl);
+
+      if (last.ready && onSurface) {
         if (
           (last.accountStatus === "ok" || last.accountStatus === "skip") &&
           last.workModeOk &&
@@ -234,13 +269,27 @@ async function waitScreenReady(
         ) {
           return { ok: true, signinRequired: false, state: last };
         }
+        if (!loadingDoc && last.accountStatus === "mismatch") {
+          return {
+            ok: false,
+            signinRequired: false,
+            state: last,
+            faultCode: "ACCOUNT_MISMATCH",
+          };
+        }
       }
 
       if (last.signinRequired && !last.inputVisible) {
         return { ok: false, signinRequired: true, state: last };
       }
 
-      if (last.surface === "home" && !last.homeComposer && !homeTransitionAttempted) {
+      if (
+        !loadingDoc &&
+        onSurface &&
+        last.surface === "home" &&
+        !last.homeComposer &&
+        !homeTransitionAttempted
+      ) {
         homeTransitionAttempted = true;
         try {
           await page.call(domClickNewChat);
@@ -253,34 +302,52 @@ async function waitScreenReady(
     await clock.sleep(COPILOT_TIMINGS.screenReadyPollMs);
   }
 
-  if (last?.ready) {
-    if (last.accountStatus === "pending" || last.accountStatus === "mismatch") {
-      return {
-        ok: false,
-        signinRequired: false,
-        state: last,
-        faultCode: "ACCOUNT_MISMATCH",
-      };
+  const lastUnloaded = !last || isUnloadedTabUrl(last.url || "");
+  const lastLoadingDoc = Boolean(last && isDocumentLoading(last));
+  const lastOnSurface = Boolean(
+    last &&
+      !lastUnloaded &&
+      last.originMatches &&
+      sameCopilotSurface(last.url || settings.copilotUrl, settings.copilotUrl),
+  );
+
+  if (last?.ready && lastOnSurface) {
+    if (
+      (last.accountStatus === "ok" || last.accountStatus === "skip") &&
+      last.workModeOk &&
+      !last.workModeAmbiguous
+    ) {
+      return { ok: true, signinRequired: false, state: last };
     }
-    if (last.accountStatus === "ambiguous" || last.workModeAmbiguous) {
-      return {
-        ok: false,
-        signinRequired: false,
-        state: last,
-        faultCode: "UNKNOWN_DOM",
-      };
-    }
-    if (!last.workModeOk) {
-      return {
-        ok: false,
-        signinRequired: false,
-        state: last,
-        faultCode: "WORK_MODE_REQUIRED",
-      };
+    if (!lastLoadingDoc) {
+      if (last.accountStatus === "pending" || last.accountStatus === "mismatch") {
+        return {
+          ok: false,
+          signinRequired: false,
+          state: last,
+          faultCode: "ACCOUNT_MISMATCH",
+        };
+      }
+      if (last.accountStatus === "ambiguous" || last.workModeAmbiguous) {
+        return {
+          ok: false,
+          signinRequired: false,
+          state: last,
+          faultCode: "UNKNOWN_DOM",
+        };
+      }
+      if (!last.workModeOk) {
+        return {
+          ok: false,
+          signinRequired: false,
+          state: last,
+          faultCode: "WORK_MODE_REQUIRED",
+        };
+      }
     }
   }
 
-  if (last?.signinRequired && !last.inputVisible) {
+  if (last && !lastUnloaded && last.signinRequired && !last.inputVisible) {
     return { ok: false, signinRequired: true, state: last };
   }
   return {
@@ -345,7 +412,11 @@ async function resolveScreenGate(
     } catch {
       // keep null
     }
-    if (st && (st.ready || (!st.signinRequired && st.url && st.originMatches))) {
+    if (
+      st &&
+      !isUnloadedTabUrl(st.url || "") &&
+      (st.ready || (!isDocumentLoading(st) && !st.signinRequired && st.url && st.originMatches))
+    ) {
       await sleepCancellable(clock, COPILOT_TIMINGS.signinSettleMs, cancelled, 500);
       const next = await waitScreenReady(page, settings, selectors, clock, cancelled);
       lastGate = next;
@@ -553,7 +624,11 @@ async function insertPrompt(
   cancelled: () => boolean,
   chunkSize: number = COPILOT_TIMINGS.insertChunkSize,
 ): Promise<void> {
-  const originCheck = await page.call<{ ok: boolean }>(domVerifyOrigin, settings.copilotUrl);
+  const originCheck = await page.call<{ ok: boolean }>(
+    domVerifyOrigin,
+    settings.copilotUrl,
+    [...COPILOT_SURFACE_HOSTS],
+  );
   if (!originCheck.ok) throw new Fault("CONVERSATION_MISMATCH");
 
   await clearChatInput(page, selectors, clock);
@@ -575,7 +650,11 @@ async function insertPrompt(
 
   while (pos < prompt.length) {
     if (cancelled()) throw new Fault("CANCELLED");
-    const check = await page.call<{ ok: boolean }>(domVerifyOrigin, settings.copilotUrl);
+    const check = await page.call<{ ok: boolean }>(
+      domVerifyOrigin,
+      settings.copilotUrl,
+      [...COPILOT_SURFACE_HOSTS],
+    );
     if (!check.ok) throw new Fault("CONVERSATION_MISMATCH");
 
     let len = Math.min(chunkSize, prompt.length - pos);
@@ -773,6 +852,7 @@ async function sendPrompt(
         const clickRes = await ctx.page.call<ClickSendResult>(
           domClickSend,
           settings.copilotUrl,
+          [...COPILOT_SURFACE_HOSTS],
         );
         if (clickRes.originMismatch) {
           throw new Fault("CONVERSATION_MISMATCH");
@@ -850,7 +930,6 @@ async function waitForReply(
 ): Promise<WaitReplyOutcome> {
   const settings = ctx.settings();
   const pollMs = Math.max(200, ctx.selectors.pollIntervalMs);
-  const wantOrigin = new URL(settings.copilotUrl).origin;
 
   let baselineReplies = opts.baselineReplies;
   let t0 = ctx.clock.now();
@@ -925,27 +1004,20 @@ async function waitForReply(
       continue;
     }
 
-    // 応答待ち途中のオリジン遷移（サインイン切れ等）
-    if (info.url) {
-      try {
-        const gotOrigin = new URL(info.url).origin;
-        if (gotOrigin !== wantOrigin) {
-          const resolved = await resolveScreenGate(
-            ctx.page,
-            settings,
-            ctx.selectors,
-            { ok: false, signinRequired: true, state: null },
-            ctx.clock,
-            () => opts.hooks.cancelled(),
-          );
-          if (resolved.signinRequired) {
-            throw new Fault("SIGNIN_REQUIRED");
-          }
-          throw new Fault("CONVERSATION_MISMATCH");
-        }
-      } catch (err) {
-        if (err instanceof Fault) throw err;
+    // 応答待ち途中のオリジン遷移（サインイン切れ等。m365 ↔ copilot.cloud は同一面として許容）
+    if (info.url && !sameCopilotSurface(info.url, settings.copilotUrl)) {
+      const resolved = await resolveScreenGate(
+        ctx.page,
+        settings,
+        ctx.selectors,
+        { ok: false, signinRequired: true, state: null },
+        ctx.clock,
+        () => opts.hooks.cancelled(),
+      );
+      if (resolved.signinRequired) {
+        throw new Fault("SIGNIN_REQUIRED");
       }
+      throw new Fault("CONVERSATION_MISMATCH");
     }
 
     if (info.conversation) {
@@ -1160,6 +1232,7 @@ export class CopilotTurnSession implements CopilotSession {
         tracker: this.ctx.tracker,
         clock: this.ctx.clock,
         cancelled: isCancelled,
+        accountKind: settings.accountKind,
       });
 
       if (selection.cleanupUnconfirmed) {
@@ -1218,6 +1291,7 @@ export class CopilotTurnSession implements CopilotSession {
                 tracker: this.ctx.tracker,
                 clock: this.ctx.clock,
                 cancelled: isCancelled,
+                accountKind: settings.accountKind,
               });
               selection = reSel;
             },

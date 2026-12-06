@@ -1,9 +1,17 @@
-import { ALLOWED_COPILOT_HOSTS, type Settings } from "@hub/contracts";
+import {
+  ALLOWED_COPILOT_HOSTS,
+  sameCopilotSurface,
+  type Settings,
+} from "@hub/contracts";
 import { Fault } from "../db/store";
 import { setTimeout as delay } from "node:timers/promises";
-import { join, win32 } from "node:path";
+import { isAbsolute, join, resolve, win32 } from "node:path";
 
 export function profileDir(): string {
+  const override = (process.env.COPILOT_HUB_EDGE_PROFILE_DIR ?? "").trim();
+  if (override && isAbsolute(override) && !/^\\[^\\]/.test(override)) {
+    return resolve(override);
+  }
   const localAppData = process.env.LOCALAPPDATA ?? "";
   return join(localAppData, "copilot-hub", "edge-profile");
 }
@@ -211,7 +219,8 @@ export class CDP {
   }
 
   /**
-   * Copilot 用タブ照合：/chat → /home リダイレクト後も含めて同一 origin の Copilot 画面を一致させる。
+   * Copilot 用タブ照合：/chat → /home や m365 ↔ copilot.cloud リダイレクト後も含めて
+   * 同一 Copilot 面の画面を一致させる。
    * ハブ管理下のワーカーターゲットは除外オプションで切り離す。
    */
   static matchesCopilot(
@@ -225,9 +234,9 @@ export class CDP {
     return list.filter((t) => {
       if (t.type !== "page") return false;
       if (options.excludeManaged && isManagedTarget(t.id)) return false;
+      if (!sameCopilotSurface(t.url, copilotUrl)) return false;
       try {
         const u = new URL(t.url);
-        if (u.origin !== target.origin) return false;
         return (
           u.pathname === path ||
           u.pathname.startsWith(path + "/") ||
@@ -241,11 +250,15 @@ export class CDP {
   }
 
   static async connect(s: Settings, url: string): Promise<CDP> {
-    if (!url || !s.account.trim()) throw new Fault("SETUP_REQUIRED");
+    const copilot = Boolean(url) && isCopilotUrl(url);
+    const needsAccount = !copilot || s.accountKind !== "personal";
+    if (!url || (needsAccount && !s.account.trim())) {
+      throw new Fault("SETUP_REQUIRED");
+    }
     const base = "127.0.0.1:" + String(s.cdpPort);
     const allTargets = await this.targets(s);
-    const matches = isCopilotUrl(url)
-      ? this.matches(allTargets, url).filter((t) => !isManagedTarget(t.id))
+    const matches = copilot
+      ? this.matchesCopilot(allTargets, url, { excludeManaged: true })
       : this.matches(allTargets, url);
     if (matches.length > 1) throw new Fault("DUPLICATE_TABS");
     if (matches.length !== 1) throw new Fault("TARGET_MISMATCH");

@@ -23,6 +23,29 @@ function isConnRefused(error: unknown): boolean {
   return (cause as { code?: unknown }).code === "ECONNREFUSED";
 }
 
+export function buildEdgeLaunchArgs(
+  settings: Settings,
+  pages: string[],
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  return [
+    "--user-data-dir=" + profileDir(),
+    "--remote-debugging-address=127.0.0.1",
+    "--remote-debugging-port=" + String(settings.cdpPort),
+    "--enable-automation",
+    "--no-first-run",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+    "--disable-background-timer-throttling",
+    "--disable-features=CalculateNativeWinOcclusion",
+    ...(env.COPILOT_HUB_EDGE_DISABLE_EXTENSIONS === "1"
+      ? ["--disable-extensions"]
+      : []),
+    "--new-window",
+    ...pages,
+  ];
+}
+
 export async function openWorkspace(
   edge: string,
   settings: Settings,
@@ -32,23 +55,11 @@ export async function openWorkspace(
     settings.site,
   ].filter(Boolean);
   const launch = (pages: string[]) =>
-    spawn(
-      edge,
-      [
-        "--user-data-dir=" + profileDir(),
-        "--remote-debugging-address=127.0.0.1",
-        "--remote-debugging-port=" + String(settings.cdpPort),
-        "--enable-automation",
-        "--no-first-run",
-        "--disable-backgrounding-occluded-windows",
-        "--disable-renderer-backgrounding",
-        "--disable-background-timer-throttling",
-        "--disable-features=CalculateNativeWinOcclusion",
-        "--new-window",
-        ...pages,
-      ],
-      { detached: true, stdio: "ignore", windowsHide: true },
-    ).unref();
+    spawn(edge, buildEdgeLaunchArgs(settings, pages), {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+    }).unref();
 
   let targets: Target[];
   try {

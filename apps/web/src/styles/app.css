@@ -1,4 +1,4 @@
-/* copilot-hub v1.0.0 — 運行表（スパイン）言語
+/* copilot-hub v1.0.1 — 運行表（スパイン）言語
    トークンはここ 1 か所。余白 4/8/12/16/24/32（段間 28）、文字 12/13/14/16/20、角丸 8/6/4。 */
 
 /* ---------- トークン ---------- */
@@ -2383,6 +2383,22 @@ pre.code {
 .frow-c {
   min-width: 0;
 }
+.frow-h code {
+  overflow-wrap: anywhere;
+}
+/* ヒント文中の小さな操作（例：「この URL を入れる」）。リンクと同じ見た目のボタン */
+.frow-h .inline-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.frow-h .inline-link:hover {
+  color: var(--fg);
+}
 /* SharePoint 節：専用 Edge の状態＋開くボタンを 1 行に */
 .sp-line {
   display: flex;
@@ -2390,6 +2406,16 @@ pre.code {
   align-items: center;
   gap: var(--s2) var(--s3);
   min-height: 32px;
+}
+/* 専用 Edge の状態は説明つきで長くなる：狭い幅では折り返す（アイコンは縮めない） */
+.sp-line .st {
+  white-space: normal;
+  min-width: 0;
+  align-items: flex-start;
+}
+.sp-line .st .lucide {
+  flex: none;
+  margin-top: 0.2em;
 }
 .sp-need {
   margin-left: calc(136px + var(--s4));

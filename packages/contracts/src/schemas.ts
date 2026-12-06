@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  ACCOUNT_KINDS,
   ALLOWED_COPILOT_HOSTS,
   ATTACH_LIMITS,
   CONCURRENCY,
@@ -163,9 +164,10 @@ const copilotUrlSchema = z
 
 const cdpPortSchema = z.number().int().min(1024).max(65535);
 
-/** ユーザー設定の検証スキーマ（旧 v0.2.0 保存値の欠損キーを既定値補完、CONTRACT §7） */
+/** ユーザー設定の検証スキーマ（旧保存値の欠損キーを既定値補完、CONTRACT §7） */
 export const settingsSchema = z.object({
   automation: z.boolean().default(false),
+  accountKind: z.enum(ACCOUNT_KINDS).default("work"),
   account: z.string().max(256).default(""),
   copilotUrl: copilotUrlSchema.default("https://m365.cloud.microsoft/chat"),
   cdpPort: cdpPortSchema.default(9222),
@@ -181,6 +183,7 @@ export type Settings = z.infer<typeof settingsSchema>;
 /** `PATCH /settings` 部分更新リクエストの厳密検証スキーマ（CONTRACT §5・§7） */
 export const settingsPatchSchema = z.strictObject({
   automation: z.boolean().optional(),
+  accountKind: z.enum(ACCOUNT_KINDS).optional(),
   account: z.string().max(256).optional(),
   copilotUrl: copilotUrlSchema.optional(),
   cdpPort: cdpPortSchema.optional(),

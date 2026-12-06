@@ -94,6 +94,75 @@ export function extractFromText(text: string): ExtractedOutput {
 }
 
 /**
+ * 個人面 Copilot のコードブロック（`.scriptor-component-code-block`）を
+ * `<pre><code class="language-...">` へ正規化する。
+ * `.scriptor-component-code-block` を含まない DOM には一切触れない。
+ * 行の `data-line-index` が 0 から連続していないブロックは `incomplete` に登録する。
+ */
+function normalizeScriptorCodeBlocks(
+  doc: ReturnType<typeof parseHTML>["document"],
+  root: Element,
+): WeakSet<Element> {
+  const incomplete = new WeakSet<Element>();
+  const blocks = Array.from(
+    root.querySelectorAll(".scriptor-component-code-block"),
+  );
+  for (const block of blocks) {
+    if (!root.contains(block) || !block.parentNode) continue;
+
+    const identity = block.querySelector(
+      '[data-testid="one-copilot-code-identity"]',
+    );
+    const rawLang = (identity?.textContent ?? "")
+      .replace(/[`\r\n]+/g, "")
+      .trim()
+      .toLowerCase();
+    const lang = rawLang ? rawLang.replace(/\s+/g, "-") : "";
+
+    const textbox = block.querySelector('[role="textbox"]');
+    const lineEls = textbox
+      ? Array.from(textbox.querySelectorAll("[data-line-index]")).filter(
+          (el) => !el.parentElement?.closest("[data-line-index]"),
+        )
+      : [];
+
+    const parsedLines: Array<{ index: number; text: string }> = [];
+    let invalidIndex = false;
+    for (const el of lineEls) {
+      const attr = (el.getAttribute("data-line-index") ?? "").trim();
+      if (!/^\d+$/.test(attr)) {
+        invalidIndex = true;
+        continue;
+      }
+      parsedLines.push({
+        index: Number(attr),
+        text: el.textContent ?? "",
+      });
+    }
+    parsedLines.sort((a, b) => a.index - b.index);
+
+    const contiguous =
+      !invalidIndex &&
+      parsedLines.length > 0 &&
+      parsedLines.every((item, i) => item.index === i);
+
+    const pre = doc.createElement("pre");
+    const code = doc.createElement("code");
+    if (lang) {
+      code.setAttribute("class", `language-${lang}`);
+    }
+    code.textContent = parsedLines.map((item) => item.text).join("\n");
+    pre.appendChild(code);
+
+    if (!contiguous) {
+      incomplete.add(pre);
+    }
+    block.parentNode.replaceChild(pre, block);
+  }
+  return incomplete;
+}
+
+/**
  * Copilot の応答 HTML（DOM）を Markdown 化し、末尾の `<pre><code class="language-json">` を分離する（CONTRACT §3.2）。
  */
 export function extractFromDOM(html: string): ExtractedOutput {
@@ -103,6 +172,7 @@ export function extractFromDOM(html: string): ExtractedOutput {
 
   root.innerHTML = html;
   root.querySelectorAll("script,style,button,svg,img").forEach((n) => n.remove());
+  const incompleteCodeBlocks = normalizeScriptorCodeBlocks(doc, root);
 
   function terminal(el: Element): Element | null {
     const last = Array.from(el.childNodes)
@@ -117,7 +187,9 @@ export function extractFromDOM(html: string): ExtractedOutput {
 
   const end = terminal(root);
   const code =
-    end?.tagName === "PRE" && end.firstElementChild?.tagName === "CODE"
+    end?.tagName === "PRE" &&
+    !incompleteCodeBlocks.has(end) &&
+    end.firstElementChild?.tagName === "CODE"
       ? end.firstElementChild
       : null;
   const json = code?.classList.contains("language-json")
@@ -138,6 +210,7 @@ export function domToMarkdown(html: string): string {
   if (!root) return "";
   root.innerHTML = html;
   root.querySelectorAll("script,style,button,svg,img").forEach((n) => n.remove());
+  normalizeScriptorCodeBlocks(doc, root);
   return nodeToMarkdown(root).trim();
 }
 

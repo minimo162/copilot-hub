@@ -113,6 +113,8 @@ export interface SpineModel {
     activeText: string;
     attention: AttentionModel | null;
     json: string;
+    /** 手動の手順待ち（異常ではない。実行中の表示にしない） */
+    manualWait: boolean;
   };
   workers: {
     state: NodeState;
@@ -121,6 +123,8 @@ export interface SpineModel {
     recovered: number;
     windowsLine: string;
     summary: string;
+    /** 手動待ちのワーカーだけが残っている（実行中・要対応なし） */
+    manualWait: boolean;
   };
   answer: {
     state: NodeState;
@@ -133,6 +137,8 @@ export interface SpineModel {
     attention: AttentionModel | null;
     direct: boolean;
     degraded: boolean;
+    /** 回答（統合・直接回答）が手動の手順待ち */
+    manualWait: boolean;
   };
   memory: {
     state: NodeState;
@@ -368,6 +374,20 @@ export function isNeutralWait(status: TurnStatus, reason: string): boolean {
   return status === "waiting_user" && NEUTRAL_REASONS.has(reasonCode(reason) || "MANUAL");
 }
 
+/**
+ * そのタスクのためにワーカー用ウィンドウを実際に開いたか。
+ * サーバーが `driver.open("worker")` に成功したタスクにだけ付ける `windowOpened: true` で判定する
+ * （未設定＝窓を開いていない・最初から手動・v1.0.0 で保存された run。時刻からは推測しない）。
+ */
+export function openedWorkerWindow(task: Pick<TaskView, "windowOpened">): boolean {
+  return task.windowOpened === true;
+}
+
+/** いまワーカー用ウィンドウが開いているタスク（窓を開いたうえで実行中・再送中のもの） */
+function liveWorkerWindow(task: TaskView): boolean {
+  return openedWorkerWindow(task) && (task.status === "running" || task.status === "retrying");
+}
+
 /** レーンの操作：操作待ちは turnAttention、needs_attention で止まった失敗ワーカーは手動続行だけ */
 function laneAttention(run: RunView, task: TaskView): AttentionModel | null {
   if (task.status === "waiting_user") return turnAttention(task.id, task.worker, task.reason, false, task.attempt);
@@ -405,7 +425,8 @@ function laneOf(run: RunView, task: TaskView, now: number): LaneModel {
     label: neutral ? "手動待ち" : statusLabel(task.status, task.step, task.progress),
     tone: neutral ? "idle" : TURN_STATUS_TONE[task.status],
     icon: neutral ? "clock" : statusIcon(task.status),
-    elapsed: elapsedBetween(task.startedAt, task.finishedAt, now),
+    // 手動で貼り戻したタスクは開始＝終了（同じ時刻）で「0分00秒」になり実態と違うため出さない
+    elapsed: task.startedAt != null && task.startedAt === task.finishedAt ? "" : elapsedBetween(task.startedAt, task.finishedAt, now),
     track: buildTrack(task.status, task.step),
     trackLabel: trackLabel(task.status, task.step),
     notes,
@@ -532,12 +553,14 @@ export function buildSpine(
   }
   if (stopped && workersState === "active") workersState = "off";
   if (run.status === "needs_attention" && run.phase === "workers") workersState = "warn";
-  const startedLanes = run.tasks.filter((t) => t.startedAt != null).length;
+  // 窓を実際に開いたタスクだけを数える（サーバーの windowOpened。順番待ち・起動前・手動のタスクは窓を開いていない）
+  const liveWindows = run.tasks.filter(liveWorkerWindow).length;
+  const openedLanes = run.tasks.filter(openedWorkerWindow).length;
   const windowsLine =
-    counts.running > 0
-      ? `ワーカー用ウィンドウ ${counts.running} つが稼働中`
-      : startedLanes > 0 && (finished || stopped || run.phase === "integrate")
-        ? `ワーカー用ウィンドウ ${startedLanes} つを閉じました`
+    liveWindows > 0
+      ? `ワーカー用ウィンドウ ${liveWindows} つが稼働中`
+      : counts.running === 0 && openedLanes > 0 && (finished || stopped || run.phase === "integrate")
+        ? `ワーカー用ウィンドウ ${openedLanes} つを閉じました`
         : "";
   const missing = run.tasks
     .filter((t) => t.status === "failed" || t.status === "skipped" || t.status === "cancelled")
@@ -548,7 +571,8 @@ export function buildSpine(
     workersSummary =
       missing.length === 0 ? `${lanes.length} ワーカー・すべて回収済み` : `${lanes.length} ワーカー・回収 ${counts.done}・欠落 ${missing.length}`;
   } else {
-    const parts = [`実行中 ${counts.running}`, `完了 ${counts.done}`];
+    // 手動待ちだけで動いているときに「実行中 0」を先頭に出さない
+    const parts = counts.running > 0 || counts.manual === 0 ? [`実行中 ${counts.running}`, `完了 ${counts.done}`] : [`完了 ${counts.done}`];
     if (counts.waiting > 0) parts.push(`待機 ${counts.waiting}`);
     if (counts.attention > 0) parts.push(`要対応 ${counts.attention}`);
     if (counts.manual > 0) parts.push(`手動待ち ${counts.manual}`);
@@ -569,12 +593,21 @@ export function buildSpine(
   else if (answerTurn && (answerTurn.status === "running" || answerTurn.status === "retrying")) answerState = "active";
   else if (stopped) answerState = "off";
   const remaining = lanes.filter((l) => !["done", "failed", "skipped", "cancelled"].includes(l.status)).length;
+  const planManual = planTurn != null && isNeutralWait(planTurn.status, planTurn.reason);
+  const integrateManual = integrateTurn != null && isNeutralWait(integrateTurn.status, integrateTurn.reason);
   let pendingLine = "";
   if (!finished && !stopped) {
     if (kind === "pending") pendingLine = "計画の結果を待っています";
-    else if (kind === "direct") pendingLine = "オーケストレーターが回答を作成中";
+    else if (kind === "direct")
+      pendingLine = planManual ? "回答は手動待ち" : "オーケストレーターが回答を作成中";
     else if (run.phase === "integrate")
-      pendingLine = run.status === "needs_attention" || integrateAttention ? "統合の途中で止まっています" : "ワーカーの結果を統合中";
+      // 手動待ちは異常停止ではない。本当に止まったとき（needs_attention・要対応の理由）だけ「止まっています」
+      pendingLine =
+        integrateManual && run.status !== "needs_attention"
+          ? "統合は手動待ち（下の手順で回答を貼り付け）"
+          : run.status === "needs_attention" || integrateAttention
+            ? "統合の途中で止まっています"
+            : "ワーカーの結果を統合中";
     else pendingLine = remaining > 0 ? `統合待ち（残り ${remaining} ワーカー）` : "統合待ち";
   } else if (run.status === "cancelled") pendingLine = "中止したため回答はありません";
   else if (run.status === "failed") pendingLine = "回答を作成できませんでした";
@@ -622,8 +655,17 @@ export function buildSpine(
       activeText: planActive,
       attention: planAttention,
       json: planJson(run),
+      manualWait: planManual && planState === "active",
     },
-    workers: { state: workersState, lanes, counts, recovered, windowsLine, summary: workersSummary },
+    workers: {
+      state: workersState,
+      lanes,
+      counts,
+      recovered,
+      windowsLine,
+      summary: workersSummary,
+      manualWait: workersState === "active" && counts.manual > 0 && counts.running === 0,
+    },
     answer: {
       state: answerState,
       text: answer?.text ?? null,
@@ -635,6 +677,7 @@ export function buildSpine(
       attention: integrateAttention,
       direct: kind === "direct",
       degraded: run.degraded === "single_worker",
+      manualWait: answerState === "active" && (kind === "direct" ? planManual : integrateManual),
     },
     memory: { state: memoryState, visible: memoryVisible, pending },
     runAttention: run.status === "needs_attention" ? runAttention(run) : null,

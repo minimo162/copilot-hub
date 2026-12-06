@@ -9,6 +9,7 @@ import {
   Clock,
   CornerDownRight,
   FileText,
+  Hand,
   LoaderCircle,
   Paperclip,
   RotateCw,
@@ -20,6 +21,7 @@ import { TURN_STEPS } from "@hub/contracts";
 import { formatBytes, formatClock } from "../../lib/format";
 import { STEP_LABELS } from "../../lib/labels";
 import { attachmentTargets, buildSpine, type LaneModel, type NodeState, type SpineModel } from "../../lib/spine";
+import { errorText } from "../common/errors";
 import { AsyncButton, InlineError, ModelBadge, ModelSwap, Status, Tag, useActions } from "../common/parts";
 import { Markdown } from "../common/Markdown";
 import { ProposalCard } from "../memory/ProposalCard";
@@ -40,11 +42,14 @@ function Stage({
   state,
   meta,
   aside,
+  manual,
   children,
 }: {
   n: string;
   label: string;
   state: NodeState;
+  /** 手動の手順待ち（読み上げを「実行中」ではなく「手動待ち」にする） */
+  manual?: boolean;
   meta?: ReactNode;
   aside?: ReactNode;
   children?: ReactNode;
@@ -56,7 +61,7 @@ function Stage({
         <div className="stage-head">
           <h3 className="stage-label">
             {n} {label}
-            <span className="sr">（{NODE_TEXT[state]}）</span>
+            <span className="sr">（{manual ? "手動待ち" : NODE_TEXT[state]}）</span>
           </h3>
           {aside ? <span className="stage-aside">{aside}</span> : null}
           {meta ? <span className="stage-meta">{meta}</span> : null}
@@ -123,7 +128,7 @@ function AskStage({ run, spine }: { run: RunView; spine: SpineModel }) {
                 try {
                   await actions.cancelRun(run);
                 } catch (e) {
-                  setError(e instanceof Error ? e.message : String(e));
+                  setError(errorText(e));
                 }
               }}
             />
@@ -150,6 +155,7 @@ function PlanStage({ run, spine }: { run: RunView; spine: SpineModel }) {
       n="②"
       label="オーケストレーター：計画"
       state={p.state}
+      manual={p.manualWait}
       meta={
         spine.kind === "delegate" ? (
           <>
@@ -176,7 +182,13 @@ function PlanStage({ run, spine }: { run: RunView; spine: SpineModel }) {
       ))}
       {spine.kind === "pending" && p.activeText ? (
         <p className="pending-line">
-          {run.status === "queued" ? <Clock aria-hidden="true" /> : <LoaderCircle className="spin" aria-hidden="true" />}
+          {run.status === "queued" ? (
+            <Clock aria-hidden="true" />
+          ) : p.manualWait ? (
+            <Hand aria-hidden="true" />
+          ) : (
+            <LoaderCircle className="spin" aria-hidden="true" />
+          )}
           {p.activeText}
         </p>
       ) : null}
@@ -292,6 +304,7 @@ function WorkersStage({ run, spine }: { run: RunView; spine: SpineModel }) {
       n="③"
       label="並列ワーカー"
       state={w.state}
+      manual={w.manualWait}
       meta={
         <>
           {w.summary ? <span>{w.summary}</span> : null}
@@ -348,6 +361,7 @@ function AnswerStage({ run, spine }: { run: RunView; spine: SpineModel }) {
       n="④"
       label="最終回答"
       state={a.state}
+      manual={a.manualWait}
       aside={a.direct ? "オーケストレーターが直接回答" : a.degraded ? "単一ワーカーの回答" : undefined}
     >
       {a.text !== null ? (
@@ -380,7 +394,9 @@ function AnswerStage({ run, spine }: { run: RunView; spine: SpineModel }) {
         </div>
       ) : a.pendingLine ? (
         <p className="pending-line">
-          {a.state === "active" ? (
+          {a.manualWait ? (
+            <Hand aria-hidden="true" />
+          ) : a.state === "active" ? (
             <LoaderCircle className="spin" aria-hidden="true" />
           ) : run.status === "cancelled" ? (
             <Ban aria-hidden="true" />
@@ -461,7 +477,7 @@ function RunCancelFoot({ run }: { run: RunView }) {
           try {
             await actions.cancelRun(run);
           } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
+            setError(errorText(e));
           }
         }}
       />

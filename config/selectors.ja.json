@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "language": "ja",
   "verifiedAt": null,
   "minSendIntervalMs": 3000,
@@ -26,6 +26,7 @@
     "button[data-testid=\"stop-button\"]",
     "button[aria-label*=\"Stop generating\" i]",
     "button[aria-label=\"生成を停止\"]",
+    "button[aria-label=\"生成を停止する\"]",
     "button[aria-label=\"応答を停止\"]"
   ],
   "answer": [
@@ -74,6 +75,12 @@
     "[data-account-email]",
     "button[aria-label*=\"@\"]"
   ],
+  "accountPersonal": [
+    "[aria-label$=\"個人用アカウント\"]",
+    "[aria-label*=\"個人用アカウント\"]",
+    "[aria-label$=\"Personal account\" i]",
+    "[aria-label*=\"Personal account\" i]"
+  ],
   "conversation": [
     "[data-conversation-id]"
   ],
@@ -96,12 +103,15 @@
     "[aria-live=\"polite\"]"
   ],
   "citation": [
-    "[data-testid=\"citation\"]"
+    "[data-testid=\"citation\"]",
+    "button[aria-label^=\"引用:\"]"
   ],
   "copy": [
     "button[aria-label=\"応答をコピー\"]",
     "button[aria-label=\"Copy response\" i]",
-    "button[data-testid=\"copy-response-button\"]"
+    "button[data-testid=\"copy-response-button\"]",
+    "button[aria-label=\"応答のコピー\"][data-testid=\"CopyButtonTestId\"]",
+    "button[data-testid=\"CopyButtonTestId\"]"
   ],
   "fileInput": [
     "#upload-file-button"
@@ -136,7 +146,9 @@
     "[data-testid*=\"attachment\"][role=\"listitem\"]"
   ],
   "modelSwitcher": [
-    "#gptModeSwitcher"
+    "#gptModeSwitcher",
+    "button[aria-label$=\"モデル セレクター\"]",
+    "button[aria-label$=\"Model selector\" i]"
   ],
   "patterns": {
     "uploadDone": "完了しました|upload(ed)?\\s*(complete|finished)",

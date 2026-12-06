@@ -1,5 +1,5 @@
 import { statSync } from "node:fs";
-import type { Settings } from "@hub/contracts";
+import { COPILOT_SURFACE_HOSTS, type Settings } from "@hub/contracts";
 import type { StagedAttachment, TurnHooks } from "../ports";
 import { Fault } from "../db/store";
 import type { SelectorsConfig } from "./config";
@@ -92,7 +92,11 @@ function extractSnapshotNames(snap: AttachmentSnapshotResult): string[] {
 }
 
 async function assertTrustedOrigin(page: PageTransport, copilotUrl: string): Promise<void> {
-  const res = await page.call<{ ok: boolean; origin: string }>(domVerifyOrigin, copilotUrl);
+  const res = await page.call<{ ok: boolean; origin: string }>(
+    domVerifyOrigin,
+    copilotUrl,
+    [...COPILOT_SURFACE_HOSTS],
+  );
   if (!res.ok) {
     throw new Fault("CONVERSATION_MISMATCH");
   }

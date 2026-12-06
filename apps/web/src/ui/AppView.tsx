@@ -18,10 +18,11 @@ export function AppView({ shell, chat }: { shell: ShellData; chat: ChatData }) {
     return (
       <Shell shell={shell} title="設定">
         <SettingsView
-          version={shell.health?.version ?? "1.0.0"}
+          version={shell.health?.version ?? "—"}
           device={shell.health?.device ?? ""}
           dataDir={shell.health?.dataDir ?? ""}
           cdpState={shell.cdpState}
+          stored={shell.settings}
         />
       </Shell>
     );

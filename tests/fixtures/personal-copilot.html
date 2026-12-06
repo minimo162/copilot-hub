@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <title>チャット | Microsoft Copilot</title>
+  </head>
+  <body>
+    <header>
+      <div role="button" aria-label="テスト利用者, 個人用アカウント">テスト利用者</div>
+      <a aria-label="新しいチャット" class="fui-NavItem fai-CopilotNavItem">新しいチャット</a>
+      <button id="temp-chat-toggle" type="button" aria-label="一時的なチャット" aria-pressed="false">一時的なチャット</button>
+      <button id="personal-model-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="自動、モデル セレクター">自動</button>
+    </header>
+    <main>
+      <div data-testid="MessageListContainer">
+        <div data-testid="m365-chat-llm-web-ui-chat-message">
+          <div>
+            <div data-testid="chatQuestion">
+              <div>
+                <div class="fai-UserMessage fai-BebopUserMessage" role="article">
+                  <div class="fai-UserMessage__message fai-BebopUserMessage__message">
+                    <div data-testid="chatOutput">架空の質問文です</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div data-testid="copilot-message-div">
+          <div data-testid="copilot-message-reply-div">
+            <div data-testid="chat-response-message">
+              <div data-testid="lastChatMessage">
+                <div>
+                  <div>
+                    <div>
+                      <div data-testid="markdown-reply">
+                        <div>
+                          <p>個人 Copilot 面の応答本文です。</p>
+                          <button type="button" aria-label="引用: sample.txt">1</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div data-testid="CopyButtonContainerTestId">
+            <button type="button" aria-label="応答のコピー" data-testid="CopyButtonTestId">コピー</button>
+          </div>
+        </div>
+      </div>
+      <div class="composer">
+        <span
+          id="m365-chat-editor-target-element"
+          role="textbox"
+          contenteditable="true"
+          data-lexical-editor="true"
+          aria-label="Copilot にメッセージを送信する"
+        ></span>
+        <input id="upload-file-button" type="file" accept=".txt,text/plain,.pdf" data-hidden="1" />
+        <button id="send-btn" type="button" aria-label="送信">送信</button>
+        <button id="stop-btn" type="button" aria-label="生成を停止する" data-hidden="1">停止</button>
+      </div>
+      <div class="fui-MenuPopover" role="menu" data-testid="PlusMenuPopover">
+        <div role="menuitem" data-testid="PlusMenuItemAttachContent">コンテンツの追加</div>
+        <div role="menuitem">ファイルのアップロード</div>
+      </div>
+      <div id="personal-model-menu" class="fui-MenuPopover" role="menu" data-hidden="1">
+        <div role="menuitemradio" aria-checked="true" data-testid="gptSubMenuModelTrigger-Magic">
+          自動 考える時間の長さを決定します
+        </div>
+        <div role="menuitemradio" aria-checked="false" data-testid="gptSubMenuModelTrigger-Chat">
+          クイック応答 すぐに回答します
+        </div>
+        <div role="menuitemradio" aria-checked="false" data-testid="gptSubMenuModelTrigger-Reasoning">
+          Think Deeper より良い回答のために長く考えます
+        </div>
+      </div>
+    </main>
+  </body>
+</html>

@@ -2,6 +2,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { planEnvelope } from "@hub/contracts";
 import {
   checkRunInvariants,
   effectiveConcurrency,
@@ -13,6 +14,7 @@ import {
   type SchedulableTask,
 } from "../apps/server/src/engine/scheduler";
 import {
+  domToMarkdown,
   extractFromDOM,
   extractFromText,
   parseIntegrateOutput,
@@ -220,6 +222,230 @@ describe("output extraction and validation", () => {
     // Trailing text after json block invalidates terminal block
     const withTrailing = extractFromDOM(html + "<p>後記</p>");
     assert.equal(withTrailing.rawJson, undefined);
+
+    // 既存の pre > code 入力で domToMarkdown / extractFromDOM の出力が不変であること
+    const preOnlyHtml =
+      '<p>前置き</p><pre><code class="language-ts">const x = 1;\nconst y = 2;</code></pre><p>末尾</p>';
+    assert.equal(
+      domToMarkdown(preOnlyHtml),
+      `前置き\n\n\n\n${FENCE}ts\nconst x = 1;\nconst y = 2;\n${FENCE}\n\n\n\n末尾`,
+    );
+    const preJsonHtml =
+      '<p>要旨です。</p><pre><code class="language-json">{"hub":1,"run":"r1","mode":"direct","memory_proposals":[]}</code></pre>';
+    const preJsonRes = extractFromDOM(preJsonHtml);
+    assert.equal(preJsonRes.body, "要旨です。");
+    assert.equal(
+      preJsonRes.rawJson,
+      '{"hub":1,"run":"r1","mode":"direct","memory_proposals":[]}',
+    );
+    assert.equal(preJsonRes.jsonError, undefined);
+  });
+
+  test("採取した個人面オーケストレーター回答 1・2 を extractFromDOM と計画スキーマ・パーサで T1/T2/T3 の delegate として読める", () => {
+    const runId = "2a386408-7bee-44bd-bad8-94aee2542784";
+    for (const fixture of [
+      "tests/fixtures/personal-orchestrator-reply-1.html",
+      "tests/fixtures/personal-orchestrator-reply-2.html",
+    ]) {
+      const html = readFileSync(resolve(fixture), "utf8");
+      const extracted = extractFromDOM(html);
+      assert.equal(extracted.jsonError, undefined, `${fixture}: ${extracted.jsonError}`);
+      assert.ok(extracted.rawJson, `${fixture}: rawJson missing`);
+      assert.ok(extracted.parsed, `${fixture}: parsed missing`);
+
+      const schemaRes = planEnvelope.safeParse(extracted.parsed);
+      assert.equal(schemaRes.success, true, `${fixture}: planEnvelope failed`);
+
+      const parsed = parsePlanOutput(extracted, runId, ["fictional-memo.txt"]);
+      assert.equal(parsed.ok, true, `${fixture}: ${parsed.ok ? "" : parsed.error}`);
+      if (parsed.ok) {
+        assert.equal(parsed.plan.mode, "delegate");
+        if (parsed.plan.mode === "delegate") {
+          assert.equal(parsed.plan.concurrency, 2);
+          assert.deepEqual(
+            parsed.plan.tasks.map((t) => t.id),
+            ["T1", "T2", "T3"],
+          );
+          assert.deepEqual(parsed.plan.tasks[0].dependsOn, []);
+          assert.deepEqual(parsed.plan.tasks[1].dependsOn, []);
+          assert.deepEqual(parsed.plan.tasks[2].dependsOn, ["T1", "T2"]);
+          assert.deepEqual(parsed.plan.tasks[0].attachments, ["fictional-memo.txt"]);
+          assert.deepEqual(parsed.plan.tasks[1].attachments, ["fictional-memo.txt"]);
+          assert.deepEqual(parsed.plan.tasks[2].attachments, []);
+        }
+        assert.deepEqual(parsed.droppedAttachments, []);
+      }
+
+      // 本文（JSON の前の要旨）に見出しの「JSON」やボタン・引用 URL が混ざらない
+      assert.ok(extracted.body.includes("決定事項の抽出"), fixture);
+      assert.ok(extracted.body.includes("短い最終回答にまとめます。"), fixture);
+      for (const noise of [
+        "JSON",
+        "コードをコピー",
+        "その他のオプション",
+        '"hub"',
+        "example.invalid",
+        "oai-citation-group",
+        "引用:",
+      ]) {
+        assert.equal(extracted.body.includes(noise), false, `${fixture}: unexpected ${noise}`);
+      }
+
+      // domToMarkdown では見出し付きコードフェンスに戻る（JSON{...} に崩れない）
+      const asMd = domToMarkdown(html);
+      assert.ok(asMd.includes(`${FENCE}json\n{"hub":1,`), fixture);
+      assert.equal(asMd.includes('JSON{"hub"'), false, fixture);
+    }
+  });
+
+  test("採取した個人面ワーカー回答を domToMarkdown に通すと見出し・箇条書き・強調・リンクになり引用ボタンの URL が出ない", () => {
+    const html = readFileSync(resolve("tests/fixtures/personal-worker-reply.html"), "utf8");
+    const md = domToMarkdown(html);
+
+    for (const expected of [
+      "# FULLRUN-V101 まとめ",
+      "対象: [fictional-memo](<https://example.invalid/（添付リンク）>)",
+      "## 作業A：決定事項",
+      "- 試作版の配布は第2週の金曜に行う。",
+      "- 問い合わせ窓口は共有メールボックス1つにまとめる。",
+      "- 配布資料は日本語版だけを先に出す。",
+      "## 作業B：未決事項と次の一手",
+      "- **英語版を作る時期**: 未決。担当も未定。**次の一手:** 作成時期と担当を決める。",
+      "- **試作版の評価項目数**: 未決。**次の一手:** 評価項目数を決める。",
+      "- **次回定例の日程**: 未決。**次の一手:** 次回定例の日程を決める。",
+      "## 統合",
+      "試作版は第2週の金曜に配布し、",
+    ]) {
+      assert.ok(md.includes(expected), `missing: ${expected}`);
+    }
+
+    // <a> の 1 件だけリンクとして残り、8 個の引用ボタンの data-grouped-citations URL は本文に出ない
+    const urlMatches = md.match(/example\.invalid/g) ?? [];
+    assert.equal(urlMatches.length, 1);
+    assert.equal(md.includes("oai-citation-group"), false);
+    assert.equal(md.includes("引用:"), false);
+    assert.equal(md.includes("Text type"), false);
+    const afterTarget = md.slice(md.indexOf("## 作業A：決定事項"));
+    assert.equal(afterTarget.includes("example.invalid"), false);
+  });
+
+  test("合成した scriptor-component-code-block：複数行の改行復元・index 欠落の拒否・非末尾/非 JSON 言語の拒否", () => {
+    const esc = (s: string) =>
+      s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+    const makeScriptorBlock = (
+      lang: string | null,
+      lines: Array<{ index: string; text: string }>,
+    ): string => {
+      const identityHtml =
+        lang === null
+          ? ""
+          : `<div data-testid="one-copilot-code-identity"><svg aria-hidden="true"><path d="M0 0"></path></svg><span>${esc(lang)}</span></div>`;
+      const lineNumbers = lines
+        .map((_, i) => `<div data-line-number="${i + 1}"></div>`)
+        .join("");
+      const lineDivs = lines
+        .map((l) => `<div data-line-index="${esc(l.index)}">${esc(l.text)}</div>`)
+        .join("");
+      return [
+        '<div id="code-block-host-syn" role="group" aria-label="コードのプレビュー"><div><div role="presentation"><div>',
+        '<div tabindex="-1" class="scriptor-component-code-block scriptor-codeblock-virtualized">',
+        '<div class="aria-wrap"><div aria-live="assertive">読み上げ用ノイズ</div><div aria-live="polite"></div></div>',
+        '<div role="status" aria-live="polite">ステータスノイズ</div>',
+        `<div class="hdr">${identityHtml}<button type="button" id="copy-button" aria-label="コードをコピー">コピー</button><button type="button" id="export-options-button" aria-label="その他のオプション">その他</button></div>`,
+        `<div class="body"><div data-virtualized-code-find-root="true"><div></div><div role="textbox" aria-readonly="true" aria-multiline="true" aria-label="コード エディター">${lineNumbers}${lineDivs}</div></div></div>`,
+        "</div></div></div></div></div>",
+      ].join("");
+    };
+
+    // 1) 複数行（data-line-index 0..3、DOM 順が乱れていても index 順に改行つきで復元）
+    const multiJsonLines = [
+      { index: "2", text: '  "mode": "direct",' },
+      { index: "0", text: "{" },
+      { index: "3", text: '  "memory_proposals": []' },
+      { index: "1", text: '  "hub": 1, "run": "r-multi",' },
+      { index: "4", text: "}" },
+    ];
+    const multiHtml = `<div><p>複数行の要旨</p>${makeScriptorBlock("JSON", multiJsonLines)}</div>`;
+    const multiRes = extractFromDOM(multiHtml);
+    assert.equal(multiRes.jsonError, undefined);
+    assert.equal(
+      multiRes.rawJson,
+      '{\n  "hub": 1, "run": "r-multi",\n  "mode": "direct",\n  "memory_proposals": []\n}',
+    );
+    assert.equal(multiRes.body, "複数行の要旨");
+    assert.equal(multiRes.body.includes("ノイズ"), false);
+    const multiPlan = parsePlanOutput(multiRes, "r-multi", []);
+    assert.equal(multiPlan.ok, true);
+
+    // 複数行コードブロックの domToMarkdown も改行つきフェンスに戻る
+    const multiTsHtml = `<div><p>例:</p>${makeScriptorBlock("TypeScript", [
+      { index: "0", text: "const a = 1;" },
+      { index: "1", text: "" },
+      { index: "2", text: "export const b = a + 1;" },
+    ])}</div>`;
+    const multiTsMd = domToMarkdown(multiTsHtml);
+    assert.ok(
+      multiTsMd.includes(
+        `${FENCE}typescript\nconst a = 1;\n\nexport const b = a + 1;\n${FENCE}`,
+      ),
+      multiTsMd,
+    );
+    assert.equal(multiTsMd.includes("ノイズ"), false);
+    assert.equal(multiTsMd.includes("コピー"), false);
+
+    // 2) index が欠けている（途中抜け・0 始まりでない・重複・空）と JSON として採用しない
+    const gapHtml = `<div><p>欠落</p>${makeScriptorBlock("JSON", [
+      { index: "0", text: '{"hub":1,' },
+      { index: "2", text: '"run":"r1","mode":"direct","memory_proposals":[]}' },
+    ])}</div>`;
+    const gapRes = extractFromDOM(gapHtml);
+    assert.equal(gapRes.rawJson, undefined);
+    assert.equal(gapRes.jsonError, "末尾の json コードフェンスが見つかりません");
+
+    const nonZeroHtml = `<div><p>1 始まり</p>${makeScriptorBlock("JSON", [
+      { index: "1", text: '{"hub":1,"run":"r1","mode":"direct","memory_proposals":[]}' },
+    ])}</div>`;
+    const nonZeroRes = extractFromDOM(nonZeroHtml);
+    assert.equal(nonZeroRes.rawJson, undefined);
+    assert.equal(nonZeroRes.jsonError, "末尾の json コードフェンスが見つかりません");
+
+    const dupHtml = `<div><p>重複</p>${makeScriptorBlock("JSON", [
+      { index: "0", text: '{"hub":1,"run":"r1",' },
+      { index: "0", text: '"mode":"direct","memory_proposals":[]}' },
+    ])}</div>`;
+    assert.equal(extractFromDOM(dupHtml).rawJson, undefined);
+
+    const emptyLinesHtml = `<div><p>空</p>${makeScriptorBlock("JSON", [])}</div>`;
+    assert.equal(extractFromDOM(emptyLinesHtml).rawJson, undefined);
+
+    // 3) 末尾でない JSON ブロックや言語名が JSON でないブロックを採用しない
+    const nonTerminalHtml = `<div><p>前</p>${makeScriptorBlock("JSON", [
+      { index: "0", text: '{"hub":1,"run":"r1","mode":"direct","memory_proposals":[]}' },
+    ])}<p>後記</p></div>`;
+    const nonTerminalRes = extractFromDOM(nonTerminalHtml);
+    assert.equal(nonTerminalRes.rawJson, undefined);
+    assert.ok(nonTerminalRes.body.includes(`${FENCE}json\n{"hub":1,`));
+    assert.ok(nonTerminalRes.body.includes("後記"));
+
+    for (const badLang of ["TypeScript", "JSONC", "json plain", null]) {
+      const nonJsonHtml = `<div><p>コード</p>${makeScriptorBlock(badLang, [
+        { index: "0", text: '{"hub":1,"run":"r1","mode":"direct","memory_proposals":[]}' },
+      ])}</div>`;
+      const res = extractFromDOM(nonJsonHtml);
+      assert.equal(res.rawJson, undefined, `lang=${String(badLang)} should not be adopted as json`);
+    }
+
+    // 本文途中の非 JSON ブロックは Markdown に残り、末尾の JSON ブロックだけ分離される
+    const mixedHtml = `<div><p>参考</p>${makeScriptorBlock("Python", [
+      { index: "0", text: "print('hi')" },
+    ])}${makeScriptorBlock("JSON", [
+      { index: "0", text: '{"hub":1,"run":"r-mix","mode":"direct","memory_proposals":[]}' },
+    ])}</div>`;
+    const mixedRes = extractFromDOM(mixedHtml);
+    assert.equal(mixedRes.jsonError, undefined);
+    assert.ok(mixedRes.body.includes(`${FENCE}python\nprint('hi')\n${FENCE}`));
+    assert.equal(mixedRes.body.includes('"hub"'), false);
   });
 
   test("parsePlanOutput adopts direct answer and drops invalid memory_proposals", () => {

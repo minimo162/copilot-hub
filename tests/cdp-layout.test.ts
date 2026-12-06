@@ -1,13 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { settingsSchema } from "@hub/contracts";
 import {
   CDP,
   ownsProfile,
+  profileDir,
   registerManagedTarget,
   unregisterManagedTarget,
   type Target,
 } from "../apps/server/src/cdp/client";
+import { buildEdgeLaunchArgs } from "../apps/server/src/cdp/edge";
 import { layoutWindows, type WorkArea, type WindowBounds } from "../apps/server/src/cdp/layout";
 import {
   assertPromptText,
@@ -161,4 +165,86 @@ test("CDP 接続失敗は ECONNREFUSED(CDP_OFFLINE) とプロファイル不正(
   });
   fetchMock.mock.mockImplementation(async () => new Response("{}"));
   await assert.rejects(CDP.targets(settings), { message: "CDP_PROFILE_MISMATCH" });
+});
+
+test("環境変数 COPILOT_HUB_EDGE_PROFILE_DIR の上書き・ownsProfile 一貫性・拡張無効化オプトイン", () => {
+  const prevOverride = process.env.COPILOT_HUB_EDGE_PROFILE_DIR;
+  const prevDisable = process.env.COPILOT_HUB_EDGE_DISABLE_EXTENSIONS;
+  try {
+    delete process.env.COPILOT_HUB_EDGE_PROFILE_DIR;
+    const defaultDir = profileDir();
+    assert.ok(defaultDir.endsWith("edge-profile"));
+
+    // 相対パスや空文字は無視して既定値を使う
+    process.env.COPILOT_HUB_EDGE_PROFILE_DIR = "relative/profile";
+    assert.equal(profileDir(), defaultDir);
+    process.env.COPILOT_HUB_EDGE_PROFILE_DIR = "   ";
+    assert.equal(profileDir(), defaultDir);
+
+    // 絶対パスなら上書きされ、buildEdgeLaunchArgs と ownsProfile で一貫する
+    const custom = resolve(tmpdir(), "copilot-hub-test-profile");
+    process.env.COPILOT_HUB_EDGE_PROFILE_DIR = custom;
+    assert.equal(profileDir(), custom);
+
+    const s = settingsSchema.parse({ cdpPort: 9225 });
+    const argsDefault = buildEdgeLaunchArgs(s, ["https://m365.cloud.microsoft/chat"], {});
+    assert.ok(ownsProfile(argsDefault, profileDir(), 9225));
+    assert.equal(argsDefault.includes("--disable-extensions"), false);
+
+    const argsNoExt = buildEdgeLaunchArgs(s, ["https://m365.cloud.microsoft/chat"], {
+      COPILOT_HUB_EDGE_DISABLE_EXTENSIONS: "1",
+    });
+    assert.ok(ownsProfile(argsNoExt, profileDir(), 9225));
+    assert.equal(argsNoExt.includes("--disable-extensions"), true);
+  } finally {
+    if (prevOverride === undefined) delete process.env.COPILOT_HUB_EDGE_PROFILE_DIR;
+    else process.env.COPILOT_HUB_EDGE_PROFILE_DIR = prevOverride;
+    if (prevDisable === undefined) delete process.env.COPILOT_HUB_EDGE_DISABLE_EXTENSIONS;
+    else process.env.COPILOT_HUB_EDGE_DISABLE_EXTENSIONS = prevDisable;
+  }
+});
+
+test("CDP.matchesCopilot は m365 <-> copilot.cloud 転送タブを一致させ、personal は account 空でも Copilot 接続を許可（SharePoint は従来どおり拒否）", async (t) => {
+  const redirected: Target[] = [
+    {
+      id: "ccm-1",
+      type: "page",
+      url: "https://copilot.cloud.microsoft/chat?es=SSR&redirfrom=mcmToCcm",
+      webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/page/ccm-1",
+    },
+    {
+      id: "ccm-conv",
+      type: "page",
+      url: "https://copilot.cloud.microsoft/chat/conversation/4c510778-c225-48e6-8acd-4c76412b6ca9",
+      webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/page/ccm-conv",
+    },
+  ];
+  assert.equal(
+    CDP.matchesCopilot(redirected, "https://m365.cloud.microsoft/chat").length,
+    2,
+  );
+  // www.microsoft365.com は完全一致のみ（copilot.cloud と交差一致しない）
+  assert.equal(
+    CDP.matchesCopilot(redirected, "https://www.microsoft365.com/chat").length,
+    0,
+  );
+
+  // personal + account 空：SharePoint URL への接続は依然 SETUP_REQUIRED
+  const personalEmpty = settingsSchema.parse({
+    accountKind: "personal",
+    account: "",
+    automation: true,
+    site: "https://example.invalid/sites/team",
+  });
+  await assert.rejects(
+    CDP.connect(personalEmpty, personalEmpty.site),
+    { code: "SETUP_REQUIRED" },
+  );
+
+  // personal + account 空：Copilot URL への接続は SETUP_REQUIRED にせずターゲット照合へ進む
+  t.mock.method(CDP, "targets", async () => []);
+  await assert.rejects(
+    CDP.connect(personalEmpty, personalEmpty.copilotUrl),
+    { code: "TARGET_MISMATCH" },
+  );
 });

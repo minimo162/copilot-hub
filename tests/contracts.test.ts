@@ -1,10 +1,12 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  ACCOUNT_KINDS,
   ATTACH_EXTENSIONS,
   ATTACH_LIMITS,
   CANONICAL_FILES,
   CONCURRENCY,
+  COPILOT_SURFACE_HOSTS,
   MAX_MEMORY_PROPOSALS,
   MAX_ROUNDS,
   MAX_TASKS,
@@ -13,6 +15,7 @@ import {
   NOTE_CODES,
   TURN_REASONS,
   integrateLabel,
+  sameCopilotSurface,
   TURN_STEPS,
   conflictResolve,
   eventSchemas,
@@ -509,10 +512,11 @@ describe("memory proposals & decisions", () => {
 });
 
 describe("settingsSchema (v0.2.0 backward compatibility)", () => {
-  test("fills defaults for empty object and legacy v0.2.0 saved settings", () => {
+  test("fills defaults for empty object and legacy v0.2.0 / v1.0.0 saved settings", () => {
     const fromEmpty = settingsSchema.parse({});
     assert.deepEqual(fromEmpty, {
       automation: false,
+      accountKind: "work",
       account: "",
       copilotUrl: "https://m365.cloud.microsoft/chat",
       cdpPort: 9222,
@@ -522,7 +526,7 @@ describe("settingsSchema (v0.2.0 backward compatibility)", () => {
       baseFolder: "",
     });
 
-    // Legacy v0.2.0 payload missing defaultConcurrency + extra obsolete key
+    // Legacy v0.2.0 / v1.0.0 payload missing defaultConcurrency / accountKind + extra obsolete key
     const fromLegacy = settingsSchema.parse({
       automation: true,
       site: "https://example.invalid/sites/team",
@@ -533,10 +537,68 @@ describe("settingsSchema (v0.2.0 backward compatibility)", () => {
       cdpPort: 9223,
       legacyRemovedOption: "should-be-stripped",
     });
+    assert.equal(fromLegacy.accountKind, "work");
     assert.equal(fromLegacy.defaultConcurrency, 3);
     assert.equal(fromLegacy.automation, true);
     assert.equal(fromLegacy.cdpPort, 9223);
     assert.equal("legacyRemovedOption" in fromLegacy, false);
+
+    // accountKind patch accepts work / personal and rejects invalid values
+    assert.deepEqual(ACCOUNT_KINDS, ["work", "personal"]);
+    assert.equal(settingsPatchSchema.parse({ accountKind: "personal" }).accountKind, "personal");
+    assert.equal(settingsPatchSchema.parse({ accountKind: "work" }).accountKind, "work");
+    assert.equal(settingsPatchSchema.safeParse({ accountKind: "enterprise" }).success, false);
+  });
+
+  test("sameCopilotSurface matches m365 <-> copilot.cloud and keeps www.microsoft365.com exact", () => {
+    assert.deepEqual(COPILOT_SURFACE_HOSTS, [
+      "m365.cloud.microsoft",
+      "copilot.cloud.microsoft",
+    ]);
+    assert.equal(
+      sameCopilotSurface(
+        "https://m365.cloud.microsoft/chat",
+        "https://copilot.cloud.microsoft/chat?es=SSR&redirfrom=mcmToCcm",
+      ),
+      true,
+    );
+    assert.equal(
+      sameCopilotSurface(
+        "https://copilot.cloud.microsoft/chat/conversation/4c510778-c225-48e6-8acd-4c76412b6ca9",
+        "https://m365.cloud.microsoft/chat",
+      ),
+      true,
+    );
+    assert.equal(
+      sameCopilotSurface(
+        "https://www.microsoft365.com/chat",
+        "https://www.microsoft365.com/home",
+      ),
+      true,
+    );
+    assert.equal(
+      sameCopilotSurface(
+        "https://www.microsoft365.com/chat",
+        "https://copilot.cloud.microsoft/chat",
+      ),
+      false,
+    );
+    assert.equal(
+      sameCopilotSurface(
+        "http://m365.cloud.microsoft/chat",
+        "https://copilot.cloud.microsoft/chat",
+      ),
+      false,
+    );
+    assert.equal(
+      sameCopilotSurface(
+        "https://m365.cloud.microsoft/chat",
+        "https://copilot.cloud.microsoft:8443/chat",
+      ),
+      false,
+    );
+    assert.equal(sameCopilotSurface("about:blank", "about:blank"), false);
+    assert.equal(sameCopilotSurface("not-a-url", "https://m365.cloud.microsoft/chat"), false);
   });
 
   test("rejects disallowed copilotUrl, invalid site, invalid defaultConcurrency, and unknown patch keys", () => {
@@ -615,6 +677,7 @@ describe("API request schemas & SSE events", () => {
       "memory.changed",
       "sync.status",
       "cdp.status",
+      "settings.changed",
     ]);
 
     const runView: RunView = {
@@ -694,6 +757,32 @@ describe("API request schemas & SSE events", () => {
       true,
     );
 
+    // TaskView.windowOpened: optional boolean (v1.0.0 omitted, v1.0.1 true/false)
+    assert.equal(
+      eventSchemas["run.snapshot"].safeParse({
+        v: 1,
+        threadId: "th-1",
+        runId: "run-1",
+        run: {
+          ...runView,
+          tasks: [{ ...runView.tasks[0], windowOpened: true }],
+        },
+      }).success,
+      true,
+    );
+    assert.equal(
+      eventSchemas["run.snapshot"].safeParse({
+        v: 1,
+        threadId: "th-1",
+        runId: "run-1",
+        run: {
+          ...runView,
+          tasks: [{ ...runView.tasks[0], windowOpened: "yes" as unknown as boolean }],
+        },
+      }).success,
+      false,
+    );
+
     // RunView must not leak full prompt or worker output
     assert.equal(
       eventSchemas["run.snapshot"].safeParse({
@@ -726,6 +815,14 @@ describe("API request schemas & SSE events", () => {
     assert.equal(
       eventSchemas["cdp.status"].safeParse({ v: 1, state: "invalid_state" })
         .success,
+      false,
+    );
+    assert.equal(
+      eventSchemas["settings.changed"].safeParse({ v: 1 }).success,
+      true,
+    );
+    assert.equal(
+      eventSchemas["settings.changed"].safeParse({ v: 2 }).success,
       false,
     );
   });

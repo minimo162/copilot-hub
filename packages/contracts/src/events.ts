@@ -72,6 +72,7 @@ export const taskViewSchema = z.strictObject({
   dependsOn: z.array(z.string()),
   reason: z.string(),
   round: z.number().int().positive().optional(),
+  windowOpened: z.boolean().optional(),
 }) satisfies z.ZodType<TaskView>;
 
 /** `RunView` 検証スキーマ（プロンプト・出力全文を除外した厳格形状、CONTRACT §3.5・§6） */
@@ -112,6 +113,7 @@ export const events = [
   "memory.changed",
   "sync.status",
   "cdp.status",
+  "settings.changed",
 ] as const;
 
 /** SSE イベント名型（CONTRACT §6） */
@@ -163,6 +165,7 @@ export const eventSchemas = {
   "cdp.status": eventBody.extend({
     state: z.enum(DRIVER_STATES),
   }),
+  "settings.changed": eventBody,
 } satisfies Record<EventName, z.ZodType>;
 
 /** SSE イベント名ごとのペイロード型マップ（CONTRACT §6） */

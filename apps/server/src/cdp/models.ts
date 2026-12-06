@@ -1,4 +1,9 @@
-import { MODEL_KEYS, type ModelKey } from "@hub/contracts";
+import {
+  COPILOT_SURFACE_HOSTS,
+  MODEL_KEYS,
+  type AccountKind,
+  type ModelKey,
+} from "@hub/contracts";
 import { Fault } from "../db/store";
 import type { ModelsConfig } from "./config";
 import {
@@ -11,6 +16,7 @@ import type { Clock, PageTransport } from "./transport";
 export interface ModelInventoryItem {
   label: string;
   subText: string;
+  testId?: string;
   disabled: boolean;
   checked: boolean;
   trigger?: boolean;
@@ -83,6 +89,7 @@ export function matchModelLabel(
   current: string,
   targetLabel: string,
   inventory: ReadonlyArray<Pick<ModelInventoryItem, "label">> = [],
+  options: { allowSpacePrefix?: boolean } = {},
 ): boolean {
   const norm = (s: string): string =>
     s
@@ -95,6 +102,21 @@ export function matchModelLabel(
   const t = norm(targetLabel || "");
   if (!c || !t) return false;
   if (c.toLowerCase() === t.toLowerCase()) return true;
+  if (
+    options.allowSpacePrefix &&
+    c.length >= 2 &&
+    t.toLowerCase().startsWith(c.toLowerCase() + " ")
+  ) {
+    const others = inventory.filter((item) => {
+      const il = norm(item.label).toLowerCase();
+      return (
+        Boolean(il) &&
+        il !== t.toLowerCase() &&
+        (il === c.toLowerCase() || il.startsWith(c.toLowerCase() + " "))
+      );
+    });
+    if (others.length === 0) return true;
+  }
   if (hadEllipsis && c.length >= 6 && t.toLowerCase().startsWith(c.toLowerCase())) {
     const others = inventory.filter((item) => {
       const il = norm(item.label);
@@ -211,7 +233,7 @@ export function selectModelCandidates(
   items: ReadonlyArray<ModelInventoryItem>,
   specs: ReadonlyArray<string>,
   tracker?: ModelExhaustionTracker,
-  options: { includeExhausted?: boolean; includeDisabled?: boolean } = {},
+  options: { includeExhausted?: boolean; includeDisabled?: boolean; includeTestId?: boolean } = {},
 ): ModelInventoryItem[] {
   const seen = new Set<string>();
   const out: ModelInventoryItem[] = [];
@@ -246,7 +268,12 @@ export function selectModelCandidates(
       ) {
         continue;
       }
-      const matchText = [...(item.branch || []), label, item.subText]
+      const matchText = [
+        ...(item.branch || []),
+        label,
+        item.subText,
+        ...(options.includeTestId && item.testId ? [item.testId] : []),
+      ]
         .filter(Boolean)
         .join(" ");
       let tier = 0;
@@ -347,6 +374,9 @@ interface MenuSession {
   clock: Clock;
   origin: string;
   switcherSel: string;
+  switcherSels: string[];
+  itemSelector?: string;
+  personal: boolean;
   startedAt: number;
   deadlineMs: number;
   cancelled: () => boolean;
@@ -356,6 +386,7 @@ async function modelStep(
   session: MenuSession,
   op: "read" | "open" | "pick" | "enter" | "right" | "escape" | "toggleClose" = "read",
   label = "",
+  testId = "",
 ): Promise<ModelMenuState> {
   if (session.cancelled()) throw new Fault("CANCELLED");
   const elapsed = session.clock.now() - session.startedAt;
@@ -366,9 +397,14 @@ async function modelStep(
   return session.page.call<ModelMenuState>(domModelMenuStep, {
     op,
     label,
+    ...(session.personal && testId ? { testId } : {}),
+    ...(session.personal ? { personal: true } : {}),
     expires,
     origin: session.origin,
+    surfaceHosts: [...COPILOT_SURFACE_HOSTS],
     sel: session.switcherSel,
+    sels: session.switcherSels,
+    ...(session.itemSelector ? { itemSelector: session.itemSelector } : {}),
   });
 }
 
@@ -447,23 +483,41 @@ export async function selectCopilotModel(deps: {
   tracker: ModelExhaustionTracker;
   clock: Clock;
   cancelled: () => boolean;
+  accountKind?: AccountKind;
 }): Promise<ModelSelectOutcome> {
   const { page, origin, modelKey, modelsConfig, tracker, clock, cancelled } = deps;
-  const switcherSel = modelsConfig.switcherSelectors[0] || "#gptModeSwitcher";
+  const isPersonal = deps.accountKind === "personal";
+  const switcherSels =
+    modelsConfig.switcherSelectors.length > 0
+      ? modelsConfig.switcherSelectors
+      : ["#gptModeSwitcher"];
+  const switcherSel = switcherSels[0];
   const autoRe = new RegExp(modelsConfig.autoLabelPattern, "i");
   const specs = modelsConfig.models[modelKey].candidates;
   const wantAuto = modelKey === "auto";
-  const keyAlreadyExhausted = !wantAuto && tracker.isKeyExhausted(modelKey);
+  const keyAlreadyExhausted = !wantAuto && !isPersonal && tracker.isKeyExhausted(modelKey);
 
   const session: MenuSession = {
     page,
     clock,
     origin,
     switcherSel,
+    switcherSels,
+    itemSelector: isPersonal ? modelsConfig.personal.itemSelector : undefined,
+    personal: isPersonal,
     startedAt: clock.now(),
     deadlineMs: 7000,
     cancelled,
   };
+
+  const labelMatchOpts = isPersonal ? { allowSpacePrefix: true } : undefined;
+  const matchesItem = (
+    x: { label: string; testId?: string },
+    cand: { label: string; testId?: string },
+  ): boolean =>
+    isPersonal
+      ? (Boolean(cand.testId) && x.testId === cand.testId) || x.label === cand.label
+      : x.label === cand.label;
 
   const inventory: ModelInventoryItem[] = [];
   let touched = false;
@@ -472,12 +526,16 @@ export async function selectCopilotModel(deps: {
 
   const outcome: ModelSelectOutcome = {
     requested: modelKey,
-    modelUsed: wantAuto || keyAlreadyExhausted ? "auto" : modelKey,
+    modelUsed: wantAuto || keyAlreadyExhausted || isPersonal ? "auto" : modelKey,
     selected: false,
     label: "",
     identity: "",
     result: "no_match",
-    fallbackReason: keyAlreadyExhausted ? "exhausted" : undefined,
+    fallbackReason: keyAlreadyExhausted
+      ? "exhausted"
+      : isPersonal && !wantAuto
+        ? "unavailable"
+        : undefined,
     inventory,
   };
 
@@ -509,7 +567,7 @@ export async function selectCopilotModel(deps: {
       const visibleLabels = state.items.map((x) => x.label);
       for (const item of state.items) {
         if (!item.label || menu.ancestors.includes(item.label)) continue;
-        if (item.trigger) {
+        if (item.trigger && !isPersonal) {
           const trigHint = `${item.label} ${item.subText} ${item.testId}`;
           if (
             !item.disabled &&
@@ -528,6 +586,7 @@ export async function selectCopilotModel(deps: {
           inventory.push({
             label: item.label,
             subText: item.subText,
+            ...(isPersonal ? { testId: item.testId } : {}),
             disabled: item.disabled,
             checked: item.checked,
             branch: menu.path,
@@ -536,8 +595,22 @@ export async function selectCopilotModel(deps: {
       }
     }
 
-    autoItem = inventory.find((x) => !x.disabled && autoRe.test(x.label));
-    const forceAutoNow = wantAuto || keyAlreadyExhausted;
+    if (isPersonal && modelsConfig.personal.allowedTestIds.length > 0) {
+      const allowed = new Set(modelsConfig.personal.allowedTestIds);
+      const matched = inventory.filter((x) => Boolean(x.testId && allowed.has(x.testId)));
+      if (matched.length > 0) {
+        inventory.length = 0;
+        inventory.push(...matched);
+      }
+    }
+
+    autoItem =
+      (isPersonal
+        ? inventory.find(
+            (x) => !x.disabled && x.testId === modelsConfig.personal.autoTestId,
+          )
+        : undefined) ?? inventory.find((x) => !x.disabled && autoRe.test(x.label));
+    const forceAutoNow = wantAuto || keyAlreadyExhausted || isPersonal;
     let candidates: ModelInventoryItem[] = forceAutoNow
       ? autoItem
         ? [autoItem]
@@ -557,38 +630,42 @@ export async function selectCopilotModel(deps: {
 
     for (const candidate of candidates) {
       const label = candidate.label;
+      const testId = isPersonal ? (candidate.testId ?? "") : "";
       const candId = getModelIdentity(candidate);
       let live = await modelStep(session, "read");
-      if (!live.items.some((x) => x.label === label)) {
+      if (!live.items.some((x) => matchesItem(x, candidate))) {
         await closeModelMenu(session);
         live = await openModelMenu(session, candidate.branch);
       }
-      const hit: ModelMenuItem | undefined = live.items.find((x) => x.label === label);
+      const hit: ModelMenuItem | undefined = live.items.find((x) =>
+        matchesItem(x, candidate),
+      );
       if (!hit || hit.disabled) continue;
 
       let confirmed =
         hit.checked ||
         ((candidate.branch.length === 0 || /gpt|claude|opus|sonnet|haiku/i.test(label)) &&
-          matchModelLabel(live.current, label, inventory));
+          matchModelLabel(live.current, label, inventory, labelMatchOpts));
 
       let pickedResult: "already_selected" | "selected" = "already_selected";
       if (!confirmed) {
         pendingCandidate = candidate;
-        await modelStep(session, "pick", label);
+        await modelStep(session, "pick", label, testId);
         for (let i = 0; i < 6; i++) {
           live = await modelStep(session, "read");
           const matchCur =
-            matchModelLabel(live.current, label, inventory) ||
-            (candidate.branch.length > 0 && matchModelLabel(live.current, candId, inventory));
+            matchModelLabel(live.current, label, inventory, labelMatchOpts) ||
+            (candidate.branch.length > 0 &&
+              matchModelLabel(live.current, candId, inventory, labelMatchOpts));
           if (i === 2 && !live.open && !matchCur) {
             live = await openModelMenu(session, candidate.branch);
           }
-          const same = live.items.filter((x) => x.label === label);
+          const same = live.items.filter((x) => matchesItem(x, candidate));
           confirmed =
             (matchCur || same.some((x) => x.checked)) && !same.some((x) => x.disabled);
           if (confirmed) break;
           if (i === 3 && same.length > 0 && !same[0].disabled) {
-            await modelStep(session, "enter", label);
+            await modelStep(session, "enter", label, testId);
           }
           await clock.sleep(60);
         }
@@ -604,7 +681,8 @@ export async function selectCopilotModel(deps: {
       outcome.result = pickedResult;
       outcome.label = label;
       outcome.identity = candId;
-      const isAutoSelected = Boolean(autoItem && label === autoItem.label) || autoRe.test(label);
+      const isAutoSelected =
+        Boolean(autoItem && matchesItem(candidate, autoItem)) || autoRe.test(label);
       outcome.selected = !isAutoSelected;
       outcome.modelUsed = isAutoSelected ? "auto" : modelKey;
       break;
@@ -621,11 +699,16 @@ export async function selectCopilotModel(deps: {
       if (autoItem && !candidates.includes(autoItem)) {
         try {
           let live = await modelStep(session, "read");
-          if (!live.items.some((x) => x.label === autoItem!.label)) {
+          if (!live.items.some((x) => matchesItem(x, autoItem!))) {
             await closeModelMenu(session);
             live = await openModelMenu(session, autoItem.branch);
           }
-          await modelStep(session, "pick", autoItem.label);
+          await modelStep(
+            session,
+            "pick",
+            autoItem.label,
+            isPersonal ? (autoItem.testId ?? "") : "",
+          );
           outcome.label = autoItem.label;
           outcome.identity = getModelIdentity(autoItem);
           outcome.selected = false;
@@ -666,13 +749,13 @@ export async function selectCopilotModel(deps: {
         const pl = pendingCandidate.label;
         const pid = getModelIdentity(pendingCandidate);
         if (
-          matchModelLabel(closedState.current, pl, inventory) ||
-          matchModelLabel(closedState.current, pid, inventory)
+          matchModelLabel(closedState.current, pl, inventory, labelMatchOpts) ||
+          matchModelLabel(closedState.current, pid, inventory, labelMatchOpts)
         ) {
           outcome.label = pl;
           outcome.identity = pid;
           const isAutoSelected =
-            Boolean(autoItem && pl === autoItem.label) || autoRe.test(pl);
+            Boolean(autoItem && matchesItem(pendingCandidate, autoItem)) || autoRe.test(pl);
           outcome.selected = !isAutoSelected;
           outcome.modelUsed = isAutoSelected ? "auto" : modelKey;
           outcome.result = "selected_late";

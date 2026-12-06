@@ -9,6 +9,10 @@ export interface ScreenStateArgs {
   fileSelectors: string[];
   modeSelectors: string[];
   accountSelectors: string[];
+  accountPersonalSelectors?: string[];
+  accountKind?: "work" | "personal";
+  modelSwitcherSelectors?: string[];
+  surfaceHosts?: readonly string[];
   copilotUrl: string;
   homePathRegex: string;
   account: string;
@@ -31,6 +35,7 @@ export interface ScreenStateResult {
   workModeAmbiguous: boolean;
   url: string;
   title: string;
+  readyState?: string;
 }
 
 /** Get-KoseiCopilotScreenState + AllinTurn $AllinDomEdits + アカウント/職場モード照合 */
@@ -116,9 +121,20 @@ export function domReadScreenState(args: ScreenStateArgs): ScreenStateResult {
     }
     if (attachElement) break;
   }
+  const switcherSels =
+    args.modelSwitcherSelectors && args.modelSwitcherSelectors.length > 0
+      ? args.modelSwitcherSelectors
+      : ["#gptModeSwitcher"];
   let modelSwitcher: Element | null = null;
   for (const d of docs) {
-    modelSwitcher = d.querySelector("#gptModeSwitcher");
+    for (const s of switcherSels) {
+      try {
+        modelSwitcher = d.querySelector(s);
+      } catch {
+        modelSwitcher = null;
+      }
+      if (modelSwitcher) break;
+    }
     if (modelSwitcher) break;
   }
   const attachButton = buttons.find((el) =>
@@ -139,6 +155,11 @@ export function domReadScreenState(args: ScreenStateArgs): ScreenStateResult {
   );
   const url = String(location.href || "");
   const title = String(document.title || "");
+  const readyState =
+    typeof document.readyState === "string" && document.readyState
+      ? document.readyState
+      : "complete";
+  const urlUnloaded = !url || /^(about:|edge:\/\/|chrome:\/\/)/i.test(url);
   const surface: "chat" | "home" | "unknown" =
     /\/conversation\//i.test(url) || /チャット|chat/i.test(title)
       ? "chat"
@@ -151,12 +172,23 @@ export function domReadScreenState(args: ScreenStateArgs): ScreenStateResult {
   } catch {
     // invalid url
   }
-  const originMatches = Boolean(cfg && location.origin === cfg.origin);
+  const surfaceHosts = args.surfaceHosts ?? [];
+  const originMatches = Boolean(
+    cfg &&
+      location.origin !== "null" &&
+      cfg.origin !== "null" &&
+      (location.origin === cfg.origin ||
+        (location.protocol === "https:" &&
+          cfg.protocol === "https:" &&
+          location.port === "" &&
+          cfg.port === "" &&
+          surfaceHosts.includes(location.hostname) &&
+          surfaceHosts.includes(cfg.hostname))),
+  );
   let onHomePath = false;
   try {
     onHomePath = Boolean(
-      cfg &&
-        location.origin === cfg.origin &&
+      originMatches &&
         new RegExp(args.homePathRegex || "^/(home|chat)/?$", "i").test(location.pathname),
     );
   } catch {
@@ -164,11 +196,16 @@ export function domReadScreenState(args: ScreenStateArgs): ScreenStateResult {
   }
   const homeComposer = surface !== "chat" && onHomePath && Boolean(input);
   const composerReady =
+    !urlUnloaded &&
+    originMatches &&
     Boolean(input) &&
     Boolean(sendButton || attachElement || attachButton) &&
     (surface === "chat" || homeComposer);
   const rawSigninRequired = /(?:login|signin|sign-in|auth)/i.test(url) || (!input && Boolean(signIn));
-  const signinRequired = !composerReady && !(onHomePath && !signIn) && rawSigninRequired;
+  const signinRequired =
+    !urlUnloaded && !composerReady && !(onHomePath && !signIn) && rawSigninRequired;
+
+  const isPersonal = args.accountKind === "personal";
 
   // アカウント照合（settings.account が指定されている場合）
   let accountStatus: "skip" | "ok" | "pending" | "mismatch" | "ambiguous" = "skip";
@@ -186,11 +223,11 @@ export function domReadScreenState(args: ScreenStateArgs): ScreenStateResult {
         break;
       }
     }
+    let emailFound = false;
     if (matchedAcc.length > 1) {
       accountStatus = "ambiguous";
-    } else if (matchedAcc.length === 0) {
-      accountStatus = "pending";
-    } else {
+      emailFound = true;
+    } else if (matchedAcc.length === 1) {
       const id = matchedAcc[0];
       const raw =
         id.getAttribute("data-account-email") ??
@@ -200,23 +237,42 @@ export function domReadScreenState(args: ScreenStateArgs): ScreenStateResult {
         id.textContent ??
         "";
       const emails = raw.match(/[^\s<>()「」、,;:]+@[^\s<>()「」、,;:]+/g) ?? [];
-      if (emails.length === 0) {
-        accountStatus = "pending";
-      } else if (
-        emails.length === 1 &&
-        emails[0].toLowerCase() === args.account.trim().toLowerCase()
-      ) {
-        accountStatus = "ok";
+      if (emails.length > 0) {
+        emailFound = true;
+        if (
+          emails.length === 1 &&
+          emails[0].toLowerCase() === args.account.trim().toLowerCase()
+        ) {
+          accountStatus = "ok";
+        } else {
+          accountStatus = "mismatch";
+        }
+      }
+    }
+    if (!emailFound) {
+      if (isPersonal) {
+        let personalMatched = false;
+        for (const s of args.accountPersonalSelectors ?? []) {
+          try {
+            if (Array.from(document.querySelectorAll(s)).some(visible)) {
+              personalMatched = true;
+              break;
+            }
+          } catch {
+            // invalid selector
+          }
+        }
+        accountStatus = personalMatched ? "ok" : "pending";
       } else {
-        accountStatus = "mismatch";
+        accountStatus = "pending";
       }
     }
   }
 
-  // 職場モード照合（modeSelectors が指定されている場合）
+  // 職場モード照合（personal モード時はスキップ。work モードでは従来どおり照合）
   let workModeOk = true;
   let workModeAmbiguous = false;
-  if (args.modeSelectors.length > 0) {
+  if (!isPersonal && args.modeSelectors.length > 0) {
     let matchedMode: HTMLElement[] = [];
     for (const s of args.modeSelectors) {
       let found: HTMLElement[] = [];
@@ -251,6 +307,7 @@ export function domReadScreenState(args: ScreenStateArgs): ScreenStateResult {
     workModeAmbiguous,
     url,
     title,
+    readyState,
   };
 }
 
@@ -260,6 +317,7 @@ export interface FreshProbeArgs {
   userSelector: string;
   copilotUrl: string;
   homePathRegex: string;
+  surfaceHosts?: readonly string[];
 }
 
 export interface FreshProbeResult {
@@ -365,11 +423,23 @@ export function domReadFreshProbe(args: FreshProbeArgs): FreshProbeResult {
   } catch {
     // invalid url
   }
+  const surfaceHosts = args.surfaceHosts ?? [];
+  const sameSurface = Boolean(
+    cfg &&
+      location.origin !== "null" &&
+      cfg.origin !== "null" &&
+      (location.origin === cfg.origin ||
+        (location.protocol === "https:" &&
+          cfg.protocol === "https:" &&
+          location.port === "" &&
+          cfg.port === "" &&
+          surfaceHosts.includes(location.hostname) &&
+          surfaceHosts.includes(cfg.hostname))),
+  );
   let home = false;
   try {
     home = Boolean(
-      cfg &&
-        location.origin === cfg.origin &&
+      sameSurface &&
         new RegExp(args.homePathRegex || "^/(home|chat)/?$", "i").test(location.pathname),
     );
   } catch {
@@ -807,9 +877,23 @@ export interface ClickSendResult {
 }
 
 /** Invoke-KoseiClickSend + AllinTurn フィードバック|feedback 除外 忠実移植 */
-export function domClickSend(configuredUrl: string): ClickSendResult {
+export function domClickSend(
+  configuredUrl: string,
+  surfaceHosts: readonly string[] = [],
+): ClickSendResult {
   try {
-    if (location.origin !== new URL(configuredUrl).origin) {
+    const want = new URL(configuredUrl);
+    const sameSurface =
+      location.origin !== "null" &&
+      want.origin !== "null" &&
+      (location.origin === want.origin ||
+        (location.protocol === "https:" &&
+          want.protocol === "https:" &&
+          location.port === "" &&
+          want.port === "" &&
+          surfaceHosts.includes(location.hostname) &&
+          surfaceHosts.includes(want.hostname)));
+    if (!sameSurface) {
       return { clicked: false, originMismatch: true, label: "", candidates: [] };
     }
   } catch {
@@ -1206,16 +1290,38 @@ export function domReadReplyInfo(args: ReplyInfoArgs): ReplyInfoResult {
   const filled = nodes.filter((n) => replyText(n).trim());
   const last = filled[filled.length - 1];
   const codes = last
-    ? Array.from(last.querySelectorAll("pre, code"))
-        .filter((c) => !inPanel(c) && (c.tagName === "PRE" || !c.closest("pre")))
-        .map((c) => c.textContent || "")
+    ? Array.from(last.querySelectorAll("pre, code, .scriptor-component-code-block"))
+        .filter(
+          (c) =>
+            !inPanel(c) &&
+            (c.tagName === "PRE" ||
+              c.classList.contains("scriptor-component-code-block") ||
+              (!c.closest("pre") && !c.closest(".scriptor-component-code-block"))),
+        )
+        .map((c) => {
+          if (c.classList.contains("scriptor-component-code-block")) {
+            const tb = c.querySelector('[role="textbox"]');
+            if (!tb) return "";
+            const lines = Array.from(tb.querySelectorAll("[data-line-index]"))
+              .filter((el) => !el.parentElement?.closest("[data-line-index]"))
+              .map((el) => ({
+                raw: (el.getAttribute("data-line-index") || "").trim(),
+                text: el.textContent || "",
+              }))
+              .filter((x) => /^\d+$/.test(x.raw))
+              .map((x) => ({ idx: Number(x.raw), text: x.text }))
+              .sort((a, b) => a.idx - b.idx);
+            return lines.map((x) => x.text).join("\n");
+          }
+          return c.textContent || "";
+        })
     : [];
 
   let outside = document.body ? document.body.innerText || document.body.textContent || "" : "";
   const drop = safeQueryAll(
     document,
     userSelector +
-      ',#m365-chat-editor-target-element,[data-lexical-editor="true"],[role="textbox"][contenteditable],pre',
+      ',#m365-chat-editor-target-element,[data-lexical-editor="true"],[role="textbox"][contenteditable],pre,.scriptor-component-code-block',
   ).concat(nodes, panels);
   drop.sort(
     (a, b) =>
@@ -1229,7 +1335,7 @@ export function domReadReplyInfo(args: ReplyInfoArgs): ReplyInfoResult {
   const text = last ? replyText(last) : "";
   let lastText = text;
   if (last) {
-    for (const p of Array.from(last.querySelectorAll("pre"))) {
+    for (const p of Array.from(last.querySelectorAll("pre, .scriptor-component-code-block"))) {
       const t = (p as HTMLElement).innerText || p.textContent || "";
       if (t && t.length > 3) lastText = lastText.split(t).join(" ");
     }
@@ -1284,7 +1390,7 @@ export function domReadReplyInfo(args: ReplyInfoArgs): ReplyInfoResult {
   if (!stopVisible) {
     const btns = Array.from(document.querySelectorAll('button,[role="button"]')).filter(visible);
     stopVisible = btns.some((el) =>
-      /^(stop|停止|応答を停止|生成を停止|stop generating)$/i.test(
+      /^(stop|停止|応答を停止|生成を停止する?|stop generating)$/i.test(
         (el.innerText || el.getAttribute("aria-label") || el.getAttribute("title") || "").trim(),
       ),
     );
@@ -1298,11 +1404,29 @@ export function domReadReplyInfo(args: ReplyInfoArgs): ReplyInfoResult {
   // copyReady
   let copyReady = false;
   if (last) {
+    const boxSels = [
+      '[data-testid="copilot-message-div"]',
+      '[data-testid="chatOutput"]',
+      '[data-testid="chat-response-message"]',
+      '[role="article"]',
+      '[data-testid="lastChatMessage"]',
+    ];
+    let msgBox: Element | null = null;
+    for (const bs of boxSels) {
+      const cand = safeClosest(last, bs);
+      if (cand && !nodes.some((n) => n !== last && cand.contains(n))) {
+        msgBox = cand;
+        break;
+      }
+    }
     for (const s of args.copySelectors) {
       const copyBtns = safeQueryAll(document, s).filter(visible);
       if (
         copyBtns.some(
-          (b) => last.contains(b) || Boolean(last.parentElement && last.parentElement.contains(b)),
+          (b) =>
+            last.contains(b) ||
+            Boolean(last.parentElement && last.parentElement.contains(b)) ||
+            Boolean(msgBox && msgBox.contains(b)),
         )
       ) {
         copyReady = true;
@@ -2663,14 +2787,36 @@ export interface ModelMenuState {
 export interface ModelMenuStepArgs {
   op: "read" | "open" | "pick" | "enter" | "right" | "escape" | "toggleClose";
   label: string;
+  testId?: string;
+  personal?: boolean;
   expires: number;
   origin: string;
+  surfaceHosts?: readonly string[];
   sel: string;
+  sels?: string[];
+  itemSelector?: string;
 }
 
 /** $script:AllinModelDom 忠実移植 */
 export function domModelMenuStep(args: ModelMenuStepArgs): ModelMenuState {
-  if (location.origin !== args.origin || Date.now() > args.expires) {
+  let originOk: boolean;
+  try {
+    const want = new URL(args.origin);
+    const hosts = args.surfaceHosts ?? [];
+    originOk =
+      location.origin !== "null" &&
+      want.origin !== "null" &&
+      (location.origin === want.origin ||
+        (location.protocol === "https:" &&
+          want.protocol === "https:" &&
+          location.port === "" &&
+          want.port === "" &&
+          hosts.includes(location.hostname) &&
+          hosts.includes(want.hostname)));
+  } catch {
+    originOk = false;
+  }
+  if (!originOk || Date.now() > args.expires) {
     throw new Error("model selection expired");
   }
   const docs: Document[] = [document];
@@ -2685,10 +2831,18 @@ export function domModelMenuStep(args: ModelMenuStepArgs): ModelMenuState {
       }
     }
   }
-  const switcherSel = args.sel || "#gptModeSwitcher";
+  const switcherSels =
+    args.sels && args.sels.length > 0 ? args.sels : [args.sel || "#gptModeSwitcher"];
   let btn: HTMLElement | null = null;
   for (const doc of docs) {
-    btn = doc.querySelector<HTMLElement>(switcherSel);
+    for (const s of switcherSels) {
+      try {
+        btn = doc.querySelector<HTMLElement>(s);
+      } catch {
+        btn = null;
+      }
+      if (btn) break;
+    }
     if (!btn) {
       btn =
         Array.from(doc.querySelectorAll<HTMLElement>('button[aria-haspopup="menu"]')).find((x) =>
@@ -2750,8 +2904,9 @@ export function domModelMenuStep(args: ModelMenuStepArgs): ModelMenuState {
     }
     return false;
   };
-  const rootSel =
-    '.fui-MenuPopover,.fui-Listbox,[data-portal-node] [role="menu"],[data-portal-node] [role="listbox"],[role="listbox"]';
+  const rootSel = args.personal
+    ? '.fui-MenuPopover,.fui-Listbox,[data-portal-node] [role="menu"],[data-portal-node] [role="listbox"],[role="menu"],[role="listbox"]'
+    : '.fui-MenuPopover,.fui-Listbox,[data-portal-node] [role="menu"],[data-portal-node] [role="listbox"],[role="listbox"]';
   const ariaExp = btn.getAttribute("aria-expanded");
   const rawRoots = Array.from(d.querySelectorAll(rootSel)).filter(visible);
   if (ariaExp === "false") {
@@ -2768,6 +2923,7 @@ export function domModelMenuStep(args: ModelMenuStepArgs): ModelMenuState {
     );
   });
   const selector =
+    args.itemSelector ||
     '[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="option"]';
   const benignNotice =
     /usage\s*limits?\s*apply|利用上限(?:あり|があります|が適用)|使用量の上限(?:あり|があります|が適用)/gi;
@@ -2783,7 +2939,12 @@ export function domModelMenuStep(args: ModelMenuStepArgs): ModelMenuState {
     rootPe: string;
   }> = [];
   for (const r of roots) {
-    const rItems = Array.from(r.querySelectorAll(selector)).filter(visible);
+    let rItems: HTMLElement[];
+    try {
+      rItems = Array.from(r.querySelectorAll(selector)).filter(visible);
+    } catch {
+      rItems = [];
+    }
     const rootCs = w ? w.getComputedStyle(r) : ({ opacity: "1", pointerEvents: "auto" } as CSSStyleDeclaration);
     const rootOpacity = rootCs.opacity === "" || rootCs.opacity == null ? 1 : +rootCs.opacity;
     const rootPe = rootCs.pointerEvents || "auto";
@@ -2796,6 +2957,24 @@ export function domModelMenuStep(args: ModelMenuStepArgs): ModelMenuState {
       if (!entries.some((x) => x.el === el)) {
         entries.push({ el, root: r, totalInRoot: rItems.length, maxOp, rootOpacity, rootPe });
       }
+    }
+  }
+  if (args.itemSelector && entries.length === 0 && ariaExp !== "false") {
+    let directItems: HTMLElement[];
+    try {
+      directItems = Array.from(d.querySelectorAll(args.itemSelector)).filter(visible);
+    } catch {
+      directItems = [];
+    }
+    for (const el of directItems) {
+      entries.push({
+        el,
+        root: d.body || el,
+        totalInRoot: directItems.length,
+        maxOp: 1,
+        rootOpacity: 1,
+        rootPe: "auto",
+      });
     }
   }
   const isDisabled = (entry: {
@@ -2850,11 +3029,12 @@ export function domModelMenuStep(args: ModelMenuStepArgs): ModelMenuState {
     return false;
   };
   const nodes = entries.map((x) => x.el);
+  const primarySel = args.personal
+    ? ".fai-CapabilityPickerMenuItem__primaryContentWrapper,.fui-MenuItem__content > span:first-child,.fui-MenuItemRadio__content > span:first-child,.fui-MenuItemRadio__content > div:first-child"
+    : ".fai-CapabilityPickerMenuItem__primaryContentWrapper,.fui-MenuItem__content > span:first-child";
   const rows: ModelMenuItem[] = entries.map((entry) => {
     const e = entry.el;
-    const primary = e.querySelector<HTMLElement>(
-      ".fai-CapabilityPickerMenuItem__primaryContentWrapper,.fui-MenuItem__content > span:first-child",
-    );
+    const primary = e.querySelector<HTMLElement>(primarySel);
     const sub = e.querySelector<HTMLElement>(".fai-CapabilityPickerMenuItem__subText");
     return {
       label: norm(
@@ -2863,15 +3043,21 @@ export function domModelMenuStep(args: ModelMenuStepArgs): ModelMenuState {
           e.getAttribute("aria-label"),
       ),
       subText: norm(sub ? sub.innerText || sub.textContent : ""),
-      testId: e.getAttribute("data-test-id") || "",
-      trigger: ["menu", "true", "listbox"].includes(e.getAttribute("aria-haspopup") || ""),
+      testId: args.personal
+        ? e.getAttribute("data-testid") || e.getAttribute("data-test-id") || ""
+        : e.getAttribute("data-test-id") || "",
+      trigger:
+        !args.personal &&
+        ["menu", "true", "listbox"].includes(e.getAttribute("aria-haspopup") || ""),
       checked: e.matches('[aria-checked="true"],[aria-selected="true"]'),
       disabled: isDisabled(entry),
     };
   });
+  const hasMenuItems = args.itemSelector ? entries.length > 0 : roots.length > 0;
+  const isOpen = hasMenuItems || ariaExp === "true";
   const click = (e: HTMLElement): void => {
     if (typeof e.focus === "function") e.focus({ preventScroll: true });
-    if (w) {
+    if (w && w.MouseEvent) {
       for (const type of [
         "pointerover",
         "mouseover",
@@ -2894,11 +3080,11 @@ export function domModelMenuStep(args: ModelMenuStepArgs): ModelMenuState {
       e.click();
     }
   };
-  if (args.op === "open" && !roots.length) {
+  if (args.op === "open" && !hasMenuItems) {
     for (const r of rawRoots) r.setAttribute("data-allin-foreign", "1");
     click(btn);
   }
-  if (args.op === "escape" && (roots.length || ariaExp === "true")) {
+  if (args.op === "escape" && isOpen) {
     const target = d.activeElement || btn;
     if (w?.KeyboardEvent) {
       for (const type of ["keydown", "keyup"]) {
@@ -2914,11 +3100,18 @@ export function domModelMenuStep(args: ModelMenuStepArgs): ModelMenuState {
       }
     }
   }
-  if (args.op === "toggleClose" && (ariaExp === "true" || (ariaExp === null && roots.length))) {
+  if (args.op === "toggleClose" && (ariaExp === "true" || (ariaExp === null && hasMenuItems))) {
     click(btn);
   }
   if (args.op === "pick" || args.op === "enter" || args.op === "right") {
-    const i = rows.findIndex((x) => x.label === args.label && !x.disabled);
+    const i = args.personal
+      ? rows.findIndex(
+          (x) =>
+            !x.disabled &&
+            ((Boolean(args.testId) && x.testId === args.testId) ||
+              (Boolean(args.label) && x.label === args.label)),
+        )
+      : rows.findIndex((x) => x.label === args.label && !x.disabled);
     if (i >= 0) {
       if (args.op === "pick") {
         click(nodes[i]);
@@ -2944,7 +3137,7 @@ export function domModelMenuStep(args: ModelMenuStepArgs): ModelMenuState {
   }
   return {
     present: true,
-    open: Boolean(roots.length) || ariaExp === "true",
+    open: isOpen,
     animating,
     current: norm(btn.innerText || btn.textContent || btn.getAttribute("aria-label")),
     items: rows,
@@ -2967,11 +3160,24 @@ export function domReadWorkArea(): {
   };
 }
 
-/** 送信先 origin 完全一致確認 */
-export function domVerifyOrigin(configuredUrl: string): { ok: boolean; origin: string } {
+/** 送信先 origin / 同一 Copilot 面一致確認 */
+export function domVerifyOrigin(
+  configuredUrl: string,
+  surfaceHosts: readonly string[] = [],
+): { ok: boolean; origin: string } {
   try {
-    const want = new URL(configuredUrl).origin;
-    return { ok: location.origin === want, origin: location.origin };
+    const want = new URL(configuredUrl);
+    const ok =
+      location.origin !== "null" &&
+      want.origin !== "null" &&
+      (location.origin === want.origin ||
+        (location.protocol === "https:" &&
+          want.protocol === "https:" &&
+          location.port === "" &&
+          want.port === "" &&
+          surfaceHosts.includes(location.hostname) &&
+          surfaceHosts.includes(want.hostname)));
+    return { ok, origin: location.origin };
   } catch {
     return { ok: false, origin: location.origin };
   }

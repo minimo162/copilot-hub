@@ -106,6 +106,8 @@ export interface TaskView {
   dependsOn: string[];
   reason: string;
   round?: number;
+  /** このタスクでワーカー窓を 1 回以上実際に開いたか（未開窓・最初から手動・v1.0.0 保存済みは未設定） */
+  windowOpened?: boolean;
 }
 
 /** run に確定した添付 1 件の表示用メタデータ（CONTRACT §4・§6） */

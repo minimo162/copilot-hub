@@ -12,10 +12,10 @@ import {
 } from "@hub/contracts";
 import { diffRows } from "../../lib/diff";
 import { formatDateTime, formatRelative } from "../../lib/format";
-import { apiErrorText } from "../../lib/labels";
 import type { SyncStatusValue } from "@hub/contracts";
 import { CANONICAL_PURPOSE, categoryCounts, filterLedger, ledgerRows, syncSetupMissing, type LedgerRow } from "../../lib/memory";
 import { HubApiError } from "../../runtime/api";
+import { errorText as errText } from "../common/errors";
 import { AsyncButton, BusyGroup, InlineError, useActions } from "../common/parts";
 import { ProposalCard } from "./ProposalCard";
 
@@ -28,11 +28,6 @@ const SYNC_LINE: Record<SyncStatusValue, string> = {
 };
 
 type Tab = CanonicalFile | "inbox" | "archive";
-
-function errText(e: unknown): string {
-  if (e instanceof HubApiError) return apiErrorText(e.code);
-  return e instanceof Error ? e.message : String(e);
-}
 
 function fileSummary(overview: MemoryOverview | null, f: CanonicalFile) {
   return overview?.files.find((x) => x.name === `canonical/${f}`) ?? null;

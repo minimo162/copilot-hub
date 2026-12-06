@@ -1,6 +1,7 @@
 import { ATTACH_LIMITS } from "@hub/contracts";
 import { formatBytes } from "./format";
 import type {
+  AccountKind,
   DriverState,
   ModelPreference,
   NoteCode,
@@ -84,6 +85,35 @@ export const DRIVER_LABELS: Record<DriverState, DriverLabel> = {
   error: { text: "Edge の接続エラー", tone: "bad", connectable: true },
 };
 
+/**
+ * アカウント種別を踏まえた接続状態の表示。
+ * 個人（personal）では職場モード・職場アカウントの照合をしない（サーバー C2）ため、
+ * 「職場」を前提にした文言を出さない。
+ */
+export function driverLabel(state: DriverState, kind: AccountKind): DriverLabel {
+  if (kind === "personal") {
+    if (state === "account_mismatch") return { text: "アカウントが不一致", tone: "warn", connectable: false };
+    // 個人モードではモード照合をしない。古い状態が残っていても「職場モード」は案内しない
+    if (state === "work_mode_required") return { text: "Copilot の画面を確認中", tone: "run", connectable: false };
+  }
+  return DRIVER_LABELS[state];
+}
+
+/** 画面上部の「アカウント」表示（種別・保存済みアカウント・接続状態から決める） */
+export function accountStatus(kind: AccountKind, account: string, state: DriverState | null): { text: string; tone: Tone } {
+  const has = account.trim() !== "";
+  const verified = state === "ready" || state === "busy";
+  if (kind === "personal") {
+    if (state === "account_mismatch") return { text: "アカウントが不一致", tone: "warn" };
+    // メール未指定なら照合しない（サーバー C2）ので「確認済み」とは言わない
+    if (!has) return { text: "個人アカウント", tone: "idle" };
+    return { text: verified ? "個人アカウント確認済み" : "個人アカウント設定済み", tone: "ok" };
+  }
+  if (state === "account_mismatch") return { text: "職場アカウントが不一致", tone: "warn" };
+  if (!has) return { text: "職場アカウント未設定", tone: "idle" };
+  return { text: verified ? "職場アカウント確認済み" : "職場アカウント設定済み", tone: "ok" };
+}
+
 export const SYNC_STATUS_LABELS: Record<SyncStatusValue, string> = {
   idle: "待機",
   queued: "同期待ち",
@@ -117,7 +147,7 @@ export const REASON_TEXT: Record<TurnReason, string> = {
   SIGNIN_REQUIRED: "Copilot のサインインが切れています。専用 Edge でサインインしてから再試行してください。",
   CDP_OFFLINE: "専用 Edge との接続が切れました。再接続すると中断した所から再開できます。",
   CDP_PROFILE_MISMATCH: "接続先が専用 Edge ではありません。専用 Edge を起動し直してください。",
-  ACCOUNT_MISMATCH: "専用 Edge のサインイン先が設定の職場アカウントと一致しません。",
+  ACCOUNT_MISMATCH: "専用 Edge のサインイン先が設定のアカウントと一致しません。",
   WORK_MODE_REQUIRED: "Copilot を「職場」モードに切り替えてください。",
   TEMP_CHAT_ON: "「一時的なチャット」を解除できませんでした。",
   UNKNOWN_DOM: "Copilot の画面を読み取れませんでした。",
@@ -195,7 +225,8 @@ export const API_ERROR_TEXT: Record<string, string> = {
   CSRF_DENIED: "安全確認に失敗しました。画面を読み直してください。続く場合はアプリを起動し直してください。",
   ORIGIN_DENIED: "このページからは操作できません。起動時に開いたページから操作してください。",
   NETWORK: "サーバーに接続できません。copilot-hub が起動しているか確認してください。",
-  SETUP_REQUIRED: "専用 Edge を開くには、設定で職場アカウントを保存し、自動操作を ON にするか SharePoint のサイト URL を保存してください。",
+  SETUP_REQUIRED:
+    "専用 Edge を開くには、設定で自動操作を ON にするか SharePoint のサイト URL を保存してください。アカウント種別が職場（M365）のとき、または SharePoint 同期を使うときは、職場アカウントも保存が要ります。",
   CDP_OFFLINE: "専用 Edge に接続できません。「Edge に接続」（SharePoint 同期だけなら設定の「専用 Edge を開く」）で開いてから、もう一度操作してください。",
   CDP_PROFILE_MISMATCH: "接続先が専用 Edge ではありません。専用 Edge を閉じて開き直すか、設定の CDP ポートを変えてください。",
   DUPLICATE_TABS: "専用 Edge に Copilot のタブが複数あります。1 枚にしてから再試行してください。",

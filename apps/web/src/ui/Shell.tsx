@@ -18,8 +18,9 @@ import {
 } from "lucide-react";
 import type { RunStatus, ThreadSummary } from "@hub/contracts";
 import { formatRelative } from "../lib/format";
-import { DRIVER_LABELS, SYNC_STATUS_LABELS } from "../lib/labels";
+import { SYNC_STATUS_LABELS, accountStatus, driverLabel } from "../lib/labels";
 import { formatRoute } from "../lib/route";
+import { errorText } from "./common/errors";
 import { AsyncButton, Mark, useActions } from "./common/parts";
 import type { ShellData } from "./types";
 
@@ -103,7 +104,7 @@ function ThreadItem({
                 try {
                   await actions.deleteThread(thread.id);
                 } catch (e) {
-                  setError(e instanceof Error ? e.message : String(e));
+                  setError(errorText(e));
                 }
               }}
             />
@@ -148,7 +149,7 @@ function Sidebar({ shell, onNavigate }: { shell: ShellData; onNavigate: () => vo
     .filter((t) => (q ? t.title.toLowerCase().includes(q) : true));
   const route = shell.route;
   const current = route.view === "chat" ? route.threadId : null;
-  const state = shell.cdpState ? DRIVER_LABELS[shell.cdpState] : null;
+  const state = shell.cdpState ? driverLabel(shell.cdpState, shell.accountKind) : null;
   const pending = shell.overview?.pending ?? 0;
   return (
     <>
@@ -229,17 +230,9 @@ function ContextBar({
   const actions = useActions();
   const [error, setError] = useState<string | null>(null);
   // 自動操作 OFF は異常ではない：接続状態の代わりに「手動モード」を出し、接続ボタンは強調しない
-  const state = shell.automation && shell.cdpState ? DRIVER_LABELS[shell.cdpState] : null;
+  const state = shell.automation && shell.cdpState ? driverLabel(shell.cdpState, shell.accountKind) : null;
   const sync = shell.overview?.sync ?? null;
-  const accountTone = shell.cdpState === "account_mismatch" ? "warn" : shell.account ? "ok" : "idle";
-  const accountText =
-    shell.cdpState === "account_mismatch"
-      ? "職場アカウントが不一致"
-      : shell.account
-        ? shell.cdpState === "ready" || shell.cdpState === "busy"
-          ? "職場アカウント確認済み"
-          : "職場アカウント設定済み"
-        : "職場アカウント未設定";
+  const { text: accountText, tone: accountTone } = accountStatus(shell.accountKind, shell.account, shell.cdpState);
   let syncText = "記憶";
   let syncTone = "ok";
   if (sync) {
@@ -299,7 +292,7 @@ function ContextBar({
             try {
               await actions.connectCdp();
             } catch (e) {
-              setError(e instanceof Error ? e.message : String(e));
+              setError(errorText(e));
             }
           }}
         />

@@ -2180,4 +2180,142 @@ describe("3-tier engine", () => {
     assert.equal(run.turns[0].reason, "PROMPT_TOO_LONG");
     assert.deepEqual(checkRunInvariants(run), []);
   });
+
+  test("TaskView.windowOpened: records true only after driver.open('worker') succeeds, persists across retry/manual, stays unset on pre-open failure or manual start, and reads v1.0.0 runs cleanly", async (t) => {
+    const fakeMem = createFakeMemory();
+
+    // 1) T1 は driver.open('worker') 成功後に turn で ATTACH_FAILED → 再試行・手動切替でも windowOpened=true を維持
+    //    T2 は driver.open('worker') 自体が CDP_OFFLINE で失敗 → windowOpened は未設定のまま
+    let workerOpenAttempt = 0;
+    let orchCallCount = 0;
+    let t1TurnCount = 0;
+    const driver: CopilotDriver = {
+      status: async () => ({ state: "ready", target: "127.0.0.1:9222", openWorkers: 0 }),
+      open: async (kind) => {
+        if (kind === "worker") {
+          workerOpenAttempt++;
+          if (workerOpenAttempt === 2) {
+            throw new Fault("CDP_OFFLINE");
+          }
+        }
+        return {
+          kind,
+          turn: async (req) => {
+            if (kind === "orchestrator") {
+              const runId = /"run":"([^"]+)"/.exec(req.prompt)![1];
+              orchCallCount++;
+              if (orchCallCount === 1) {
+                return {
+                  html: htmlWithJson("<p>計画</p>", {
+                    hub: 1,
+                    run: runId,
+                    mode: "delegate",
+                    concurrency: 2,
+                    tasks: [
+                      { id: "T1", title: "開窓あり", model: "auto", prompt: "t1", attachments: [], dependsOn: [] },
+                      { id: "T2", title: "開窓前失敗", model: "auto", prompt: "t2", attachments: [], dependsOn: ["T1"] },
+                    ],
+                  }),
+                  conversation: "c-orch",
+                  modelUsed: "auto",
+                };
+              }
+              return {
+                html: htmlWithJson("<p>最終統合</p>", {
+                  hub: 1,
+                  run: runId,
+                  action: "final",
+                  memory_proposals: [],
+                }),
+                conversation: "c-orch",
+                modelUsed: "auto",
+              };
+            }
+            t1TurnCount++;
+            if (t1TurnCount === 1) {
+              throw new Fault("ATTACH_FAILED");
+            }
+            return { html: "<p>worker ok</p>", conversation: "c-w", modelUsed: "auto" };
+          },
+          close: async () => {},
+        };
+      },
+      exhausted: () => [],
+      closeAllWorkers: async () => 0,
+    };
+
+    const env = makeEnv(t, driver, fakeMem.memory);
+    const created = env.engine.createRun("th-1", {
+      clientRequestId: "win-open-1",
+      text: "windowOpened 検証",
+      modelPreference: "assign",
+      attachmentIds: [],
+    });
+    await env.engine.waitForIdle();
+
+    // T1 は開窓成功後に ATTACH_FAILED で停止 → windowOpened=true
+    let view = env.engine.listRunViews("th-1").find((r) => r.id === created.id)!;
+    assert.equal(view.status, "waiting_user");
+    assert.equal(view.tasks.length, 2);
+    assert.equal(view.tasks.find((x) => x.id === "T1")!.windowOpened, true);
+    assert.equal(view.tasks.find((x) => x.id === "T2")!.windowOpened, undefined);
+    assert.ok(runViewSchema.safeParse(view).success);
+
+    // T1 を途中から手動回答で完了させても windowOpened=true が維持される
+    env.engine.submitManualResponse(created.id, "T1", view.version, "T1 の手動回答");
+    await env.engine.waitForIdle();
+
+    // T2 は driver.open('worker') が CDP_OFFLINE で失敗 → windowOpened は未設定のまま
+    view = env.engine.listRunViews("th-1").find((r) => r.id === created.id)!;
+    assert.equal(view.status, "waiting_user");
+    assert.equal(view.tasks.find((x) => x.id === "T1")!.windowOpened, true);
+    assert.equal(view.tasks.find((x) => x.id === "T2")!.windowOpened, undefined);
+    assert.equal(view.tasks.find((x) => x.id === "T2")!.reason, "CDP_OFFLINE");
+
+    // T2 をリトライすると 3 回目の open で成功 → windowOpened=true になり完走
+    env.engine.decideTurn(created.id, "T2", view.version, "retry");
+    await env.engine.waitForIdle();
+    view = env.engine.listRunViews("th-1").find((r) => r.id === created.id)!;
+    assert.equal(view.status, "done");
+    assert.equal(view.tasks.find((x) => x.id === "T1")!.windowOpened, true);
+    assert.equal(view.tasks.find((x) => x.id === "T2")!.windowOpened, true);
+
+    // 2) 最初から手動モード（automation=false）のタスクは windowOpened 未設定
+    const manualEnv = makeEnv(t, driver, fakeMem.memory, { automation: false });
+    const manualCreated = manualEnv.engine.createRun("th-1", {
+      clientRequestId: "win-open-manual",
+      text: "最初から手動",
+      modelPreference: "assign",
+      attachmentIds: [],
+    });
+    await manualEnv.engine.waitForIdle();
+    let mView = manualEnv.engine.listRunViews("th-1").find((r) => r.id === manualCreated.id)!;
+    manualEnv.engine.submitManualResponse(
+      manualCreated.id,
+      "plan",
+      mView.version,
+      textWithJson("手動計画", {
+        hub: 1,
+        run: manualCreated.id,
+        mode: "delegate",
+        concurrency: 2,
+        tasks: [{ id: "T1", title: "手動タスク", model: "auto", prompt: "m", attachments: [], dependsOn: [] }],
+      }),
+    );
+    mView = manualEnv.engine.listRunViews("th-1").find((r) => r.id === manualCreated.id)!;
+    assert.equal(mView.tasks[0].windowOpened, undefined);
+    assert.ok(runViewSchema.safeParse(mView).success);
+
+    // 3) v1.0.0 形式（windowOpened キーなし）で永続化済みの run が移行なしでそのまま読める
+    const stored = env.db.need<StoredRun>("run", created.id);
+    const legacyRun: StoredRun = {
+      ...stored,
+      id: "run-v100-legacy",
+      tasks: stored.tasks.map(({ windowOpened: _omit, ...rest }) => rest),
+    };
+    env.db.put("run", legacyRun);
+    const loadedLegacy = env.engine.listRunViews("th-1").find((r) => r.id === "run-v100-legacy")!;
+    assert.equal(loadedLegacy.tasks[0].windowOpened, undefined);
+    assert.ok(runViewSchema.safeParse(loadedLegacy).success);
+  });
 });

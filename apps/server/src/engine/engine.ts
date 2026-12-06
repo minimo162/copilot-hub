@@ -1897,6 +1897,19 @@ export class Engine {
         managed = wrapSession(rawSession);
         this.trackWorkerSession(runId, managed);
 
+        this.db.tx(() => {
+          const fresh = this.db.need<StoredRun>("run", runId);
+          if (fresh.cancelRequested || CLOSED_RUN_STATUSES.has(fresh.status)) {
+            return;
+          }
+          const task = fresh.tasks.find((x) => x.id === taskId);
+          if (task && !task.windowOpened) {
+            task.windowOpened = true;
+            fresh.version++;
+            this.saveRun(fresh, true);
+          }
+        });
+
         const hooks = this.createTurnHooks(runId, taskId);
         try {
           const result = await managed.session.turn(

@@ -24,6 +24,25 @@ import {
   type ThreadListResponse,
   type ThreadSnapshotResponse,
 } from "@hub/contracts";
+import { createCopilotDriver } from "../apps/server/src/cdp/driver";
+import {
+  domClickNewChat,
+  domClickSend,
+  domFocusChatInput,
+  domModelMenuStep,
+  domReadChatInput,
+  domReadFreshProbe,
+  domReadReplyInfo,
+  domReadScreenState,
+  domReadWorkArea,
+  domSetEditorCaret,
+  domSetEditorCaretEnd,
+  domVerifyOrigin,
+  type ModelMenuStepArgs,
+} from "../apps/server/src/cdp/dom";
+import { defaultModelsConfig, defaultSelectorsConfig } from "../apps/server/src/cdp/config";
+import type { Target } from "../apps/server/src/cdp/client";
+import type { BrowserTransport, Clock, PageTransport } from "../apps/server/src/cdp/transport";
 import { Fault, Store, uid } from "../apps/server/src/db/store";
 import { migrate } from "../apps/server/src/db/migrate";
 import { MemoryService } from "../apps/server/src/memory/service";
@@ -380,7 +399,7 @@ describe("integration: HTTP 越しの全体結線", () => {
 
     await c.login(hub.token);
     const health = await c.call<HealthAuthenticated>("GET", "/health");
-    assert.equal(health.version, "1.0.0");
+    assert.equal(health.version, "1.0.1");
     assert.equal(health.dataDir, dir);
 
     const threadId = await newThread(c);
@@ -637,6 +656,7 @@ describe("integration: HTTP 越しの全体結線", () => {
     for (const tid of ["T1", "T2"]) {
       rv = runOf(snap, id);
       assert.equal(rv.tasks.find((x) => x.id === tid)?.reason, "MANUAL");
+      assert.equal(rv.tasks.find((x) => x.id === tid)?.windowOpened, undefined);
       const wp = await c.call<{ prompt: string }>("GET", `/runs/${id}/turns/${tid}/prompt`);
       assert.ok(wp.prompt.length > 0);
       await c.call("POST", `/runs/${id}/turns/${tid}/manual-response`, { version: rv.version, text: `${tid} の手動回答` });
@@ -842,5 +862,426 @@ describe("integration: HTTP 越しの全体結線", () => {
     assert.ok(finalOf(done, id));
     assert.ok(existsSync(join(dir, "memory", "canonical", "RULES.md")));
     assert.ok(readFileSync(join(dir, "memory", "canonical", "RULES.md"), "utf8").startsWith("#"));
+  });
+
+  test("personal モード統合経路：account 空＋m365→copilot.cloud 転送＋opus→auto フォールバックで計画→ワーカー並列→統合まで完走", async (t) => {
+    const dir = makeDataDir(t);
+    const redirectedUrl =
+      "https://copilot.cloud.microsoft/chat?es=SSR&redirfrom=mcmToCcm";
+    let targets: Target[] = [
+      {
+        id: "ccm-orch",
+        type: "page",
+        url: redirectedUrl,
+        webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/page/ccm-orch",
+      },
+    ];
+    let workerSeq = 1;
+    const clock: Clock = {
+      now: () => Date.now(),
+      sleep: async () => Promise.resolve(),
+    };
+
+    const makePersonalPage = (targetId: string): PageTransport => {
+      let editor = "";
+      let users = 0;
+      let lastPrompt = "";
+      let menuOpen = false;
+      let current = "自動";
+      const items = [
+        {
+          label: "自動 考える時間の長さを決定します",
+          subText: "",
+          testId: "gptSubMenuModelTrigger-Magic",
+          trigger: false,
+          checked: true,
+          disabled: false,
+        },
+        {
+          label: "クイック応答 すぐに回答します",
+          subText: "",
+          testId: "gptSubMenuModelTrigger-Chat",
+          trigger: false,
+          checked: false,
+          disabled: false,
+        },
+        {
+          label: "Think Deeper より良い回答のために長く考えます",
+          subText: "",
+          testId: "gptSubMenuModelTrigger-Reasoning",
+          trigger: false,
+          checked: false,
+          disabled: false,
+        },
+      ];
+
+      const buildHtml = (): string => {
+        const rid = runIdOf(lastPrompt);
+        if (targetId === "ccm-orch" && users === 1) {
+          return withJson("個人面で 2 タスクに分割して進めます。", {
+            hub: 1,
+            run: rid,
+            mode: "delegate",
+            concurrency: 2,
+            tasks: [
+              {
+                id: "T1",
+                title: "個人面調査 A",
+                model: "opus",
+                prompt: "A を調べる",
+                attachments: [],
+                dependsOn: [],
+              },
+              {
+                id: "T2",
+                title: "個人面調査 B",
+                model: "gpt",
+                prompt: "B を調べる",
+                attachments: [],
+                dependsOn: [],
+              },
+            ],
+          });
+        }
+        if (targetId === "ccm-orch") {
+          return withJson("個人面で統合を完了しました [W1][W2]。", {
+            hub: 1,
+            run: rid,
+            action: "final",
+            memory_proposals: [],
+          });
+        }
+        return `<p>${targetId} の個人面結果</p>`;
+      };
+
+      return {
+        targetId,
+        async call<T>(fn: (...args: never[]) => T | Promise<T>, ...args: unknown[]): Promise<T> {
+          if (fn === (domReadWorkArea as unknown)) {
+            return { left: 0, top: 0, width: 1600, height: 900 } as T;
+          }
+          if (fn === (domVerifyOrigin as unknown)) {
+            return { ok: true, origin: "https://copilot.cloud.microsoft" } as T;
+          }
+          if (fn === (domReadScreenState as unknown)) {
+            return {
+              ready: true,
+              originMatches: true,
+              inputVisible: true,
+              sendExists: true,
+              attachExists: true,
+              attachButtonExists: true,
+              modelSwitcherExists: true,
+              surface: "chat",
+              homeComposer: false,
+              selector: "#m365-chat-editor-target-element",
+              signinRequired: false,
+              accountStatus: "skip",
+              workModeOk: true,
+              workModeAmbiguous: false,
+              url: redirectedUrl,
+              title: "チャット | Microsoft Copilot",
+              readyState: "complete",
+            } as T;
+          }
+          if (fn === (domReadFreshProbe as unknown)) {
+            return {
+              url: redirectedUrl,
+              path: "/chat",
+              home: true,
+              users,
+              editorLen: editor.length,
+              chips: 0,
+              tempChat: false,
+              tempLabel: "",
+              tempToggles: 1,
+            } as T;
+          }
+          if (fn === (domClickNewChat as unknown)) {
+            users = 0;
+            editor = "";
+            return { clicked: true, label: "新しいチャット", score: 1000, rejected: [] } as T;
+          }
+          if (fn === (domModelMenuStep as unknown)) {
+            const step = args[0] as ModelMenuStepArgs;
+            if (step.op === "open") menuOpen = true;
+            else if (step.op === "escape" || step.op === "toggleClose") menuOpen = false;
+            else if (step.op === "pick" || step.op === "enter") {
+              current = "自動";
+              menuOpen = false;
+            }
+            return {
+              present: true,
+              open: menuOpen,
+              animating: false,
+              current,
+              items: menuOpen ? items : [],
+            } as T;
+          }
+          if (fn === (domFocusChatInput as unknown)) return { ok: true, sel: "#editor" } as T;
+          if (fn === (domSetEditorCaret as unknown)) return { ok: true, moved: false } as T;
+          if (fn === (domSetEditorCaretEnd as unknown)) return { ok: true } as T;
+          if (fn === (domReadChatInput as unknown)) return { found: true, text: editor } as T;
+          if (fn === (domClickSend as unknown)) {
+            lastPrompt = editor;
+            editor = "";
+            users++;
+            return { clicked: true, label: "送信", candidates: [] } as T;
+          }
+          if (fn === (domReadReplyInfo as unknown)) {
+            const html = buildHtml();
+            return {
+              panels: 0,
+              progress: 0,
+              progressLabel: "",
+              activityLen: 0,
+              activity: "0/0",
+              text: html.replace(/<[^>]+>/g, ""),
+              answerHtml: html,
+              copyReady: true,
+              count: users,
+              codes: [],
+              limit: null,
+              busy: null,
+              limitIn: null,
+              busyIn: null,
+              url: "https://copilot.cloud.microsoft/chat/conversation/4c510778-c225-48e6-8acd-4c76412b6ca9",
+              conversation: "4c510778-c225-48e6-8acd-4c76412b6ca9",
+              banner: null,
+              bannerText: "",
+              error: null,
+              errorText: "",
+              users,
+              generating: false,
+              stopVisible: false,
+              streamingVisible: false,
+            } as T;
+          }
+          throw new Error(`Unhandled page.call: ${fn.name}`);
+        },
+        async callObject() {
+          return undefined;
+        },
+        async command<T = Record<string, unknown>>(
+          method: string,
+          params: Record<string, unknown> = {},
+        ): Promise<T> {
+          if (method === "Input.insertText" && typeof params.text === "string") {
+            editor += params.text;
+          }
+          if (method === "Input.dispatchKeyEvent" && params.key === "Backspace") {
+            editor = "";
+          }
+          return {} as T;
+        },
+        onEvent() {
+          return () => {};
+        },
+        close() {},
+      };
+    };
+
+    const transport: BrowserTransport = {
+      async listTargets() {
+        return targets;
+      },
+      async connectTarget(_s, target) {
+        return makePersonalPage(target.id ?? "ccm-orch");
+      },
+      async createTarget(_s, params) {
+        const id = `ccm-w-${workerSeq++}`;
+        targets = [
+          ...targets,
+          {
+            id,
+            type: "page",
+            url: params.url.replace("m365.cloud.microsoft", "copilot.cloud.microsoft"),
+            webSocketDebuggerUrl: `ws://127.0.0.1:9222/devtools/page/${id}`,
+          },
+        ];
+        return id;
+      },
+      async getWindowForTarget() {
+        return 1;
+      },
+      async setWindowBounds() {},
+      async closeTarget(_s, id) {
+        targets = targets.filter((x) => x.id !== id);
+        return true;
+      },
+    };
+
+    // 実 createCopilotDriver を組み込んで personal モードを通し検証
+    const dbBox: { current?: Store } = {};
+    const readLiveSettings = (): Settings =>
+      settingsSchema.parse(
+        dbBox.current?.get<{ value: unknown }>("settings", "user")?.value ?? {},
+      );
+    const realDriver = createCopilotDriver({
+      settings: readLiveSettings,
+      configDir: resolve("config"),
+      transport,
+      clock,
+      selectors: { ...defaultSelectorsConfig(), minSendIntervalMs: 0, pollIntervalMs: 200 },
+      modelsConfig: defaultModelsConfig(),
+    });
+
+    const hub = await bootHub(t, dir, realDriver, { automation: false, account: "" });
+    dbBox.current = hub.db;
+
+    const c = new Client(hub.origin);
+    await c.login(hub.token);
+    const cursorBeforePatch = hub.db.cursor();
+
+    // PATCH /settings で personal + automation=true + account="" へ切替
+    const patched = await c.call<Settings>("PATCH", "/settings", {
+      accountKind: "personal",
+      automation: true,
+      account: "",
+      copilotUrl: "https://m365.cloud.microsoft/chat",
+    });
+    assert.equal(patched.accountKind, "personal");
+    assert.equal(patched.automation, true);
+    assert.ok(hub.db.since(cursorBeforePatch).some((e) => e.kind === "settings.changed"));
+    let readyCdp = false;
+    for (let i = 0; i < 40 && !readyCdp; i++) {
+      readyCdp = hub.db
+        .since(cursorBeforePatch)
+        .some((e) => e.kind === "cdp.status" && JSON.parse(e.body).state === "ready");
+      if (!readyCdp) await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.ok(readyCdp, "cdp.status(ready) should arrive asynchronously after PATCH /settings");
+
+    // personal + account 空で /cdp/connect と /health が ready になる
+    const conn = await c.call<{ state: string }>("POST", "/cdp/connect");
+    assert.equal(conn.state, "ready");
+    const health = await c.call<HealthAuthenticated>("GET", "/health");
+    assert.equal(health.automation, true);
+    assert.equal(health.cdp.state, "ready");
+
+    // 計画 → ワーカー並列（opus/gpt → auto フォールバック）→ 統合まで完走
+    const threadId = await newThread(c);
+    const runId = await createRun(c, threadId, "個人モードで並列実行するテスト依頼");
+    const snap = await waitRun(c, threadId, runId, (r) => r.status === "done");
+    const rv = runOf(snap, runId);
+    assert.equal(rv.mode, "delegate");
+    assert.equal(rv.tasks.length, 2);
+    assert.ok(rv.tasks.every((task) => task.status === "done"));
+    assert.ok(rv.tasks.every((task) => task.windowOpened === true));
+    assert.ok(rv.tasks.every((task) => task.modelUsed === "auto"));
+    assert.ok(
+      rv.tasks.every((task) => task.notes.some((n) => n.code === "MODEL_UNAVAILABLE")),
+    );
+    assert.equal(finalOf(snap, runId)?.text, "個人面で統合を完了しました [W1][W2]。");
+  });
+
+  test("個人面の採取 HTML（scriptor-component-code-block）：計画段で修復も縮退も起きずに 3 タスク分担（T1・T2→T3）と統合まで完走", async (t) => {
+    const dir = makeDataDir(t);
+    const capturedPlanHtml = readFileSync(
+      resolve("tests/fixtures/personal-orchestrator-reply-1.html"),
+      "utf8",
+    );
+    const capturedWorkerHtml = readFileSync(
+      resolve("tests/fixtures/personal-worker-reply.html"),
+      "utf8",
+    );
+    const capturedRunId = "2a386408-7bee-44bd-bad8-94aee2542784";
+    assert.ok(capturedPlanHtml.includes(capturedRunId));
+
+    const fake = fakeDriver(async (ctx, req) => {
+      const rid = runIdOf(req.prompt);
+      if (ctx.kind === "orchestrator" && req.expectedTurnIndex === 1) {
+        return result(capturedPlanHtml.replace(capturedRunId, rid));
+      }
+      if (ctx.kind === "worker") {
+        const w = workerOf(req.prompt);
+        if (w === "W1") return result(capturedWorkerHtml, req.model);
+        return result(`<p>${w} の分担結果です。</p>`, req.model);
+      }
+      // 統合段も個人面と同じ .scriptor-component-code-block 形式で返す
+      const finalJson = JSON.stringify({
+        hub: 1,
+        run: rid,
+        action: "final",
+        memory_proposals: [],
+      });
+      const integrateHtml = capturedPlanHtml
+        .replace(
+          /<p>[\s\S]*?<\/p>/,
+          "<p>決定事項と未決事項・次の一手を統合しました [W1][W2][W3]。</p>",
+        )
+        .replace(
+          /(<div data-line-index="0"[^>]*>)[\s\S]*?(<\/div>)/,
+          `$1${finalJson}$2`,
+        );
+      return result(integrateHtml);
+    });
+
+    const hub = await bootHub(t, dir, fake.driver, {
+      automation: true,
+      accountKind: "personal",
+      account: "",
+    });
+    const c = new Client(hub.origin);
+    await c.login(hub.token);
+    const threadId = await newThread(c);
+
+    // 採取フィクスチャの計画 JSON が参照する fictional-memo.txt を添付する
+    const up = await c.raw("POST", `/api/v1/threads/${threadId}/attachments`, {
+      body: new TextEncoder().encode("FULLRUN-V101 架空メモ"),
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-File-Name": encodeURIComponent("fictional-memo.txt"),
+      },
+    });
+    assert.equal(up.status, 201);
+    const att = (await up.json()) as { id: string };
+
+    const runId = await createRun(c, threadId, "添付メモを分担してまとめて", {
+      attachmentIds: [att.id],
+      concurrency: 2,
+    });
+    const snap = await waitRun(c, threadId, runId, (r) => r.status === "done");
+    const rv = runOf(snap, runId);
+
+    // 修復依頼も単一ワーカー縮退も起きず、T1・T2・T3（T3 は T1・T2 に依存）の delegate で完了する
+    assert.equal(rv.mode, "delegate");
+    assert.equal(rv.planRepaired, false);
+    assert.equal(rv.degraded, null);
+    assert.equal(
+      rv.notes.some(
+        (n) => n.code === "PLAN_REPAIRED" || n.code === "DEGRADED_SINGLE_WORKER",
+      ),
+      false,
+    );
+    assert.deepEqual(
+      rv.tasks.map((task) => [task.id, task.status, task.dependsOn]),
+      [
+        ["T1", "done", []],
+        ["T2", "done", []],
+        ["T3", "done", ["T1", "T2"]],
+      ],
+    );
+    // オーケストレーター呼び出しは計画 1 回＋統合 1 回の計 2 回のみ（修復依頼なし）
+    assert.equal(
+      fake.requests.filter((r) => r.kind === "orchestrator").length,
+      2,
+    );
+
+    const planMsg = snap.messages.find((m) => m.runId === runId && m.label === "plan");
+    assert.ok(planMsg);
+    assert.equal(planMsg.text.includes("JSON"), false);
+    assert.equal(planMsg.text.includes("コードをコピー"), false);
+
+    const w1Msg = snap.messages.find((m) => m.runId === runId && m.label === "T1");
+    assert.ok(w1Msg);
+    assert.ok(w1Msg.text.includes("# FULLRUN-V101 まとめ"));
+    assert.ok(w1Msg.text.includes("**英語版を作る時期**"));
+    assert.equal((w1Msg.text.match(/example\.invalid/g) ?? []).length, 1);
+
+    assert.equal(
+      finalOf(snap, runId)?.text,
+      "決定事項と未決事項・次の一手を統合しました [W1][W2][W3]。",
+    );
   });
 });

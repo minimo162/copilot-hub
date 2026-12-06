@@ -17,7 +17,7 @@ import {
 import { screenAttachments } from "../lib/attach";
 import { mergeThreadParts, singleFlight, threadStatusOf, upsertRun, upsertMessage } from "../lib/merge";
 import { clearDraft, loadDraft, saveDraft } from "../lib/draft";
-import { apiErrorText } from "../lib/labels";
+import { apiErrorText, driverLabel } from "../lib/labels";
 import { formatRoute, parseRoute, tokenFromHash, type Route } from "../lib/route";
 import type { ChatData, ConflictOutcome, DraftItem, DraftState, HubActions, PickedFile, ProposalOutcome, ShellData, ThreadData } from "../ui/types";
 import { HubApiError, api, newClientRequestId, setSessionExpiredHandler } from "./api";
@@ -132,6 +132,7 @@ export class HubStore {
       const token = this.token;
       this.token = null;
       await api.session(token);
+      const seq = ++this.fetchSeq;
       const [threads, health, overview, settings] = await Promise.all([
         api.threads(),
         api.health(),
@@ -139,6 +140,7 @@ export class HubStore {
         api.settings().catch(() => null),
       ]);
       const auth = "version" in health ? health : null;
+      for (const k of ["settings", "health", "overview"] as const) this.accept(k, seq);
       this.set({
         phase: "ready",
         threads: threads.threads,
@@ -265,17 +267,58 @@ export class HubStore {
   }
 
   private async resync(): Promise<number> {
+    const seq = ++this.fetchSeq;
     const [threads, health, overview] = await Promise.all([api.threads(), api.health(), api.memoryOverview().catch(() => null)]);
     const auth = "version" in health ? health : null;
-    this.set({ threads: threads.threads, health: auth, cdpState: auth?.cdp.state ?? this.state.cdpState, overview: overview ?? this.state.overview });
+    const patch: Partial<StoreState> = { threads: threads.threads };
+    if (this.accept("health", seq)) Object.assign(patch, { health: auth, cdpState: auth?.cdp.state ?? this.state.cdpState });
+    if (overview && this.accept("overview", seq)) patch.overview = overview;
+    this.set(patch);
+    // 切断中に流れた settings.changed を取りこぼしていても、設定の表示を最新にする
+    void this.refreshSettings();
     if (this.state.threadId) await this.loadThread(this.state.threadId);
     return threads.cursor;
   }
 
+  /**
+   * 設定・ヘルス・長期記憶の概要の取得番号。取得は並行しうるので、項目ごとに
+   * 後から始めた取得の結果だけを残す（古い応答で新しい表示を巻き戻さない）。
+   */
+  private fetchSeq = 0;
+  private applied: Record<"settings" | "health" | "overview", number> = { settings: 0, health: 0, overview: 0 };
+
+  /** 取得番号 seq の結果を反映してよいか（同じ項目でより新しい取得を既に反映していれば捨てる） */
+  private accept(kind: "settings" | "health" | "overview", seq: number): boolean {
+    if (seq < this.applied[kind]) return false;
+    this.applied[kind] = seq;
+    return true;
+  }
+
+  /**
+   * 設定が変わったときの取り直し（`settings.changed`・UI の保存直後・再接続）。
+   * サイト URL の保存・空欄化で同期の状態（ローカルのみ／SharePoint）も変わるので、概要も取り直す。
+   * 取得は個別に失敗を許す（ヘルスだけ落ちても設定の更新は落とさない）。
+   */
+  private async refreshSettings(): Promise<void> {
+    const seq = ++this.fetchSeq;
+    const [settings, health, overview] = await Promise.allSettled([api.settings(), api.health(), api.memoryOverview()]);
+    const patch: Partial<StoreState> = {};
+    if (settings.status === "fulfilled" && this.accept("settings", seq)) patch.settings = settings.value;
+    if (health.status === "fulfilled" && "version" in health.value && this.accept("health", seq)) {
+      patch.health = health.value;
+      patch.cdpState = health.value.cdp.state;
+    }
+    if (overview.status === "fulfilled" && this.accept("overview", seq)) patch.overview = overview.value;
+    if (Object.keys(patch).length > 0) this.set(patch);
+  }
+
   private refreshOverview() {
+    const seq = ++this.fetchSeq;
     api
       .memoryOverview()
-      .then((overview) => this.set({ overview }))
+      .then((overview) => {
+        if (this.accept("overview", seq)) this.set({ overview });
+      })
       .catch(() => undefined);
   }
 
@@ -365,6 +408,10 @@ export class HubStore {
       }
       case "cdp.status":
         this.set({ cdpState: e.data.state });
+        return;
+      case "settings.changed":
+        // UI からの保存でも API からの変更でも、上部の状態と設定画面の基準値を読み込みなしで更新する
+        void this.refreshSettings();
         return;
     }
   }
@@ -578,14 +625,18 @@ export class HubStore {
         });
         this.set({ cdpState: r.state });
         if (r.state !== "ready" && r.state !== "busy") {
-          throw new Error(`専用 Edge に接続できませんでした（${r.state}${r.detail ? `：${r.detail}` : ""}）。`);
+          const label = driverLabel(r.state, this.state.settings?.accountKind ?? "work").text;
+          throw new Error(`専用 Edge に接続できませんでした（${label}${r.detail ? `：${r.detail}` : ""}）。`);
         }
         await this.runOp(() => api.decide(run.id, turnId, run.version, "retry"));
       },
       loadPrompt: (runId, turnId) => api.prompt(runId, turnId),
       submitManual: (run, turnId, text) => this.runOp(() => api.manualResponse(run.id, turnId, run.version, text)),
       connectCdp: async () => {
-        const r = await api.connectCdp();
+        // 409 SETUP_REQUIRED・DUPLICATE_TABS などはコードではなく説明文で返す（画面はそのまま表示する）
+        const r = await api.connectCdp().catch((e: unknown) => {
+          throw new Error(errText(e), { cause: e });
+        });
         this.set({ cdpState: r.state });
       },
       deleteThread: async (threadId) => {
@@ -658,17 +709,19 @@ export class HubStore {
           throw e;
         }
       },
-      loadSettings: () => api.settings(),
+      // 古い応答（より新しい取得を既に反映済み）を捨てたときは、呼び出し元にもストアの最新値を返す（画面を巻き戻さない）
+      loadSettings: async () => {
+        const seq = ++this.fetchSeq;
+        const s = await api.settings();
+        if (this.accept("settings", seq)) this.set({ settings: s });
+        return this.state.settings ?? s;
+      },
       saveSettings: async (patch) => {
+        const seq = ++this.fetchSeq;
         const s = await api.patchSettings(patch);
-        this.set({ settings: s });
-        api
-          .health()
-          .then((h) => {
-            if ("version" in h) this.set({ health: h, cdpState: h.cdp.state });
-          })
-          .catch(() => undefined);
-        return s;
+        if (this.accept("settings", seq)) this.set({ settings: s });
+        void this.refreshSettings();
+        return this.state.settings ?? s;
       },
       initFolders: () => api.initFolders(),
     };
@@ -691,7 +744,9 @@ export class HubStore {
       health: s.health,
       cdpState: s.cdpState,
       overview: s.overview,
+      accountKind: s.settings?.accountKind ?? "work",
       account: s.settings?.account ?? "",
+      settings: s.settings,
       site: s.settings?.site ?? "",
       stream: s.stream,
       now,

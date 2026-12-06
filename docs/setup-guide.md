@@ -1,38 +1,96 @@
-# セットアップガイド（v1.0.0）
+# セットアップガイド（v1.0.1）
 
-設定ゼロのレベル 0（手動）から使えます。この文書は、自動操作（レベル 1）と SharePoint 同期（任意）の準備、画面が変わったときの確認方法、困ったときの対処をまとめます。
+設定ゼロのレベル 0（手動）から使えます。この文書は、自動操作（レベル 1）と個人モード、SharePoint 同期（任意）の準備、画面が変わったときの確認方法、困ったときの対処をまとめます。
 
 ## 専用 Edge を準備する（自動操作）
 
 Hub は、ふだんの Edge とは別の「専用プロファイルの Edge（専用 Edge）」だけを操作します。
 
-1. **設定 → 接続**で「自動操作」を ON、「職場アカウント」に専用 Edge でサインインするアカウントを入力して保存します。「Copilot の URL」は既定（`https://m365.cloud.microsoft/chat`）のままで構いません。許可されるのは Microsoft 公式のホスト（`m365.cloud.microsoft`・`copilot.cloud.microsoft`・`www.microsoft365.com`）だけです。
-2. 画面上端の **Edge に接続** を押します。専用 Edge がプロファイル `%LOCALAPPDATA%\copilot-hub\edge-profile`、ローカルのデバッグポート（設定の「CDP ポート」、既定 9222）で起動します。起動引数の照合に `--enable-automation` を付けるため「自動テスト ソフトウェアによって制御されています」の情報バーが出ます。
+1. **設定 → 接続**で「自動操作」を ON、「アカウント種別」を **職場（M365）**（既定）のままにし、「職場アカウント」に専用 Edge でサインインするアカウントを入力して保存します。「Copilot の URL」は既定（`https://m365.cloud.microsoft/chat`）のままで構いません。許可されるのは Microsoft 公式のホスト（`m365.cloud.microsoft`・`copilot.cloud.microsoft`・`www.microsoft365.com`）だけです。個人の Microsoft アカウントで使う場合は、下の「[個人の Microsoft アカウントで使う（個人モード）](#個人の-microsoft-アカウントで使う個人モード)」の手順にします。
+2. 画面上端の **Edge に接続** を押します。専用 Edge がプロファイル `%LOCALAPPDATA%\copilot-hub\edge-profile`（環境変数 `COPILOT_HUB_EDGE_PROFILE_DIR` で変更可。[環境変数](#環境変数)）、ローカルのデバッグポート（設定の「CDP ポート」、既定 9222）で起動します。起動引数の照合に `--enable-automation` を付けるため「自動テスト ソフトウェアによって制御されています」の情報バーが出ます。
 3. 専用 Edge で職場アカウントにサインインし、MFA を完了します。Copilot を「職場」モードにし、「一時的なチャット」をオフにして、空の入力欄が出ることを確認します。
 4. Edge の「設定 → システムとパフォーマンス」で、スリーピングタブの除外に Copilot（と同期する場合はチームの SharePoint サイト）を加えます。ポリシーで変えられない場合は管理者に URL を伝えます。
 5. 専用 Edge の Copilot タブは **1 枚** にします（ワーカー用のウィンドウは Hub が開いて閉じます。Hub が開いたものは数えません）。
 
 依頼を送ると、オーケストレーターは専用 Edge の Copilot タブで、ワーカーは別ウィンドウの新しいチャットで動きます。ワーカー用ウィンドウは画面の作業領域内に重ならないよう並べられ、終わると閉じます。送信の間隔は全体で 3 秒以上空けます。
 
+`m365.cloud.microsoft` と `copilot.cloud.microsoft` は、どちらからどちらへ転送されても同じ Copilot の画面として扱います（個人の Microsoft アカウントで `m365.cloud.microsoft/chat` を開くと `copilot.cloud.microsoft` へ転送されます）。職場の M365 Copilot の画面でのこの動きの確認状況は、下の「[実機での確認状況](#実機での確認状況)」にあります。
+
+## 個人の Microsoft アカウントで使う（個人モード）
+
+職場アカウントではなく、個人の Microsoft アカウントの Copilot（`copilot.cloud.microsoft`）を自動操作する設定です。個人モードの自動操作の確認状況は、下の「[実機での確認状況](#実機での確認状況)」にあります。
+
+1. **設定 → 接続**の「アカウント種別」で **個人** を選びます。
+2. 「アカウント（任意）」は空欄のままで構いません。入れた場合は、専用 Edge のサインイン先と照合します（個人の Copilot の画面にはメールアドレスが出ないことがあるため、「個人用アカウント」の表示があれば一致とみなします）。
+3. 「Copilot の URL」のヒントにある **この URL を入れる** を押して `https://copilot.cloud.microsoft/chat` にします（既定の `m365.cloud.microsoft/chat` のままでも、転送先を同じ Copilot として扱います）。
+4. 「自動操作」を ON にして **保存** し、画面上端の **Edge に接続** を押します。開いた専用 Edge で個人の Microsoft アカウントにサインインし、空の入力欄が出ることを確認します。個人モードでは「職場」モードへの切り替えは要りません（照合しません）。
+
+個人の Copilot で選べるモデルは **自動・クイック応答・Think Deeper** だけです。計画やモデル指定で `opus`・`sonnet`・`gpt` を指定したタスクは、安全のため `auto`（自動）で実行します。
+
+個人の Copilot にファイルを添付すると、そのファイルは Copilot によって**個人の OneDrive に保存**され、回答にそのファイルへのリンクが入ることがあります（リンクは Hub の会話にもそのまま残ります）。添付は計画とワーカーごとに行われるので、同じファイルが複数回保存されることがあります。OneDrive に置きたくないファイルは添付しないでください。
+
+SharePoint 同期は職場アカウントが前提で、個人の Microsoft アカウントだけでは使えません。個人モードでは、サイト URL を空欄のまま（長期記憶はこの端末だけで完結）にするのが基本です。
+
+## 実機での確認状況
+
+v1.0.1 で追加した自動操作のうち、個人モードは実際の Copilot の画面（`copilot.cloud.microsoft`・日本語表示・Windows 11、2026-12-07）で、配布 ZIP を使って 1 回通して確かめました。個人モードのモデル切替と、職場（M365）の画面での追加分は**まだ確かめていません**。動かないときは、止まった段の「手動で進める」で続行できます（[困ったとき](#困ったとき)）。
+
+<!-- 実機で確かめたら、この表の「状況」の列だけを書き換える（README.md・docs/design.md の「未検証」の 1 行も合わせる） -->
+
+| 対象 | 状況 |
+|---|---|
+| 個人モード：専用 Edge への接続・サインイン先の照合・送信と回答の回収 | 確認済み（計画 → ワーカー 4 タスク〈うち 3 つは並列〉→ 統合 → 最終回答まで、手動の操作なしで完了） |
+| 個人モード：ワーカー用ウィンドウの配置 | 確認済み（3 枚を重なりなく並べ、終わったウィンドウから自動で閉じる） |
+| 個人モード：モデル切替（自動・クイック応答・Think Deeper） | 未検証（確認時はすべて「自動」で実行） |
+| 個人モード：ファイル添付 | 確認済み（テキストファイル 1 つを計画とワーカーに添付） |
+| 職場（M365）：`m365.cloud.microsoft` と `copilot.cloud.microsoft` の相互転送を同じ画面として扱う動き | 未検証 |
+| 職場（M365）：v1.0.1 で追加したセレクタ（モデル切替ボタン・停止・コピー・引用） | 未検証 |
+
+確認のときに分かった制限：
+
+- 回答に表が含まれると、Hub の画面ではセルがつながった 1 つの段落として表示されます（Copilot の画面では表のままです）。
+- 自動操作の実行中は、ワーカー用ウィンドウが画面いっぱいに並ぶため、Hub の画面がその後ろに隠れます。
+- 計画や統合の JSON が長く、Copilot のコードブロックに複数行で表示される場合の読み取りは確かめていません（確認時はどちらも 1 行でした）。読み取れないときは、自動で 1 回だけ出し直しを依頼します。
+
+## 環境変数
+
+`start.cmd` を開く前に、同じコマンド画面で設定します（例：`set COPILOT_HUB_EDGE_DISABLE_EXTENSIONS=1`）。
+
+| 変数 | 内容 |
+|---|---|
+| `COPILOT_HUB_DATA_DIR` | データ領域の場所（既定 `%LOCALAPPDATA%\copilot-hub\data`。UNC パスと OneDrive 配下は不可） |
+| `COPILOT_HUB_PORT` | ローカル画面のポート（既定 43127） |
+| `COPILOT_HUB_EDGE_PROFILE_DIR` | 専用 Edge のプロファイルの場所を**絶対パス**で上書きします（例：`C:\Users\（ユーザー名）\copilot-hub-edge`）。試験用に、ふだんの専用 Edge と分けたいときに使います |
+| `COPILOT_HUB_NO_BROWSER=1` | 起動時に Hub の画面を Edge で開きません |
+| `COPILOT_HUB_PRINT_LAUNCH_URL=1` | `COPILOT_HUB_NO_BROWSER=1` と併用したとき、起動リンク（一度きり）をコマンド画面に 1 行で出します。そのリンクを自分で選んだブラウザーで開きます |
+| `COPILOT_HUB_EDGE_DISABLE_EXTENSIONS=1` | 専用 Edge を拡張機能なし（`--disable-extensions`）で起動します。同期された拡張機能が自動操作の邪魔をするときに使います（既定は付けません） |
+
 ## モデルの割り当て（`config/models.json`）
 
-オーケストレーターは各タスクに `opus` `sonnet` `gpt` `auto` のどれかを割り当てます（入力欄の下の「モデル指定」で固定もできます）。Copilot のモデル選択メニューのどの項目を選ぶかは、展開先の `config/models.json` で決めます。
+オーケストレーターは各タスクに `opus` `sonnet` `gpt` `auto` のどれかを割り当てます（入力欄の下の「モデル指定」で固定もできます）。個人モードでは `auto` 以外の指定も `auto` で実行します（上の個人モードの節）。Copilot のモデル選択メニューのどの項目を選ぶかは、展開先の `config/models.json` で決めます。
 
 ```json
 {
-  "switcherSelectors": ["#gptModeSwitcher"],
+  "version": 2,
+  "switcherSelectors": ["#gptModeSwitcher", "button[aria-label$=\"モデル セレクター\"]", "button[aria-label$=\"Model selector\" i]"],
   "autoLabelPattern": "^(自動選択|自動|auto|automatic|既定|default)(\\b|\\s|\\(|（|$)",
   "models": {
     "opus":   { "candidates": ["claude:opus"] },
     "sonnet": { "candidates": ["claude:sonnet"] },
     "gpt":    { "candidates": ["gpt:latest"] },
     "auto":   { "candidates": ["auto"] }
+  },
+  "personal": {
+    "itemSelector": "[role=\"menuitemradio\"][data-testid^=\"gptSubMenuModelTrigger-\"]",
+    "autoTestId": "gptSubMenuModelTrigger-Magic",
+    "allowedTestIds": ["gptSubMenuModelTrigger-Magic", "gptSubMenuModelTrigger-Chat", "gptSubMenuModelTrigger-Reasoning"]
   }
 }
 ```
 
 - `candidates` は優先順です。`claude:opus`・`claude:sonnet` はその系統の最新版、`gpt:latest` は GPT の最新版（`gpt:latest 〇〇` と書くと 〇〇 を含む項目を優先）を選びます。それ以外の文字列はメニューの表示名に含まれるかで照合します。
 - 指定したモデルを選べないときは `auto` で実行し、レーンに「指定モデルを選べないため auto で実行しました」と出ます。利用上限のバナーが出たら `auto` に切り替えて 1 回だけ送り直します。`auto` でも上限なら、そのワーカーは `COPILOT_LIMIT_AUTO` で止まり、「残りの結果で統合」を選べます。
+- `personal` は個人モードのモデル選択メニューの読み方です。`autoTestId` が自動、`allowedTestIds` が選んでよい項目（自動・クイック応答・Think Deeper）です。
 - 変更後は Hub を再起動します。
 
 ## セレクタとモデル候補の確認
@@ -46,7 +104,7 @@ Copilot の画面が変わると、入力欄・送信ボタン・回答の場所
    [...document.querySelectorAll('#m365-chat-editor-target-element')].filter((el) => el.getClientRects().length).length
    ```
 
-3. 展開先の `config/selectors.ja.json` の該当キー（`input`・`send`・`stop`・`answer`・`user`・`newChat`・`copy`・`fileInput`・`attachmentItem`・`modelSwitcher` ほか）を直します。各配列は優先順で、表示中の要素だけが対象です。`account` は職場アカウントを識別できる要素、`mode` は選択中の「職場」モードを示す属性を指定します。モデル切替ボタンは `config/models.json` の `switcherSelectors` にも書きます。
+3. 展開先の `config/selectors.ja.json` の該当キー（`input`・`send`・`stop`・`answer`・`user`・`newChat`・`copy`・`fileInput`・`attachmentItem`・`modelSwitcher` ほか）を直します。各配列は優先順で、表示中の要素だけが対象です。`account` は職場アカウントを識別できる要素、`accountPersonal` は個人モードの「個人用アカウント」表示、`mode` は選択中の「職場」モードを示す属性を指定します。モデル切替ボタンは `config/models.json` の `switcherSelectors` にも書きます。
 4. Hub を再起動し、短い依頼で確かめます。セレクタや設定ファイルに職場のアカウント名や会話本文を書かないでください。
 
 ## SharePoint 同期の準備（任意）
@@ -95,7 +153,7 @@ Copilot の画面が変わると、入力欄・送信ボタン・回答の場所
 | `CDP_PROFILE_MISMATCH` | つないだ先が専用 Edge ではない（別アプリが同じポートを使用中など） | 専用 Edge を閉じて再接続。ポートが使用中なら設定の「CDP ポート」を変えて保存 |
 | `DUPLICATE_TABS` | 専用 Edge に Copilot のタブが複数ある | 専用 Edge の Copilot タブを 1 枚にして「再試行」 |
 | `SIGNIN_REQUIRED` | サインインが切れた（75 秒の自動待ちを超えた） | 専用 Edge でサインインして「サインインしたので再試行」 |
-| `ACCOUNT_MISMATCH` / `WORK_MODE_REQUIRED` | 職場アカウントが設定と違う／「職場」モードでない | 専用 Edge のアカウントとモードを直して「再試行」 |
+| `ACCOUNT_MISMATCH` / `WORK_MODE_REQUIRED` | サインイン先が設定のアカウントと違う／「職場」モードでない（モードの照合はアカウント種別が職場（M365）のときだけ） | 専用 Edge のアカウントとモードを直して「再試行」。個人の Microsoft アカウントで使うなら、設定の「アカウント種別」を「個人」にして保存 |
 | `TEMP_CHAT_ON` | 「一時的なチャット」を解除できない | Copilot で手動で解除して「再試行」 |
 | `ATTACH_FAILED` | 添付チップが出ない（ファイル選択方式・再添付・開き直し 2 回まで試行済み） | 「再試行」または「添付なしで続行」 |
 | `NO_RESPONSE` | 応答が始まらない（165 秒×新しいチャットで再送 1 回） | ワーカーなら自動で欠落として統合（回答末尾に「欠落：W3（理由）」）。オーケストレーターなら「再試行」または「手動で進める」 |
@@ -108,7 +166,7 @@ Copilot の画面が変わると、入力欄・送信ボタン・回答の場所
 | `DIFF_CHANGED` | 承認前に正本が変わった | 差分が更新されるので確かめてから再度「承認して反映」 |
 | `PROPOSAL_CLOSED` | 提案はすでに処理済み | 操作不要 |
 | `SYNC_NOT_CONFIGURED` | SharePoint 同期が未設定 | ローカルのみで動作中。同期したい場合は上の準備を行う |
-| `SETUP_REQUIRED` | 専用 Edge を開く条件が足りない（職場アカウント未保存、または自動操作 OFF でサイト URL も未保存） | 設定で職場アカウントとサイト URL を保存（自動操作で使うなら自動操作を ON）してから「専用 Edge を開く」 |
+| `SETUP_REQUIRED` | 専用 Edge を開く条件が足りない（自動操作 OFF でサイト URL も未保存、またはアカウント種別が職場（M365）・SharePoint 同期で職場アカウント未保存） | 自動操作で使うなら自動操作を ON（職場（M365）なら職場アカウントも）、同期で使うなら職場アカウントとサイト URL を保存してから「専用 Edge を開く」 |
 | `PROMPT_TOO_LONG` | Copilot に一度に送れる長さを超えた | 「手動で進める」で内容を確かめて送るか、依頼を中止して依頼文・添付を短くする |
 | 上記以外のコード | 画面には「処理を完了できませんでした」と等幅のコードが出る | もう一度試し、続く場合は Hub を再起動。コードを添えて報告する |
 | `SP_404` / `SP_FORBIDDEN` / `AUTH_REQUIRED` / `REMOTE_CHANGED` / `RETRY_AFTER` | 同期先が見つからない／書き込む権限が無い／サインインが必要／共有版が先に変わった／待機指示 | サイト・ライブラリ・基点フォルダーを確認して「フォルダーを初期化」／権限を確認／設定の「専用 Edge を開く」でサインイン／競合として版を選ぶ／自動で再試行 |

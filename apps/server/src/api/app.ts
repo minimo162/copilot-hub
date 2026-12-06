@@ -24,9 +24,27 @@ import type { Engine } from "../engine/engine";
 import type { DriverStatus } from "../ports";
 import { runsRoutes } from "./runs";
 
-export const APP_VERSION = "1.0.0";
+export const APP_VERSION = "1.0.1";
 
 export const token = (): string => randomBytes(32).toString("base64url");
+
+/**
+ * `COPILOT_HUB_NO_BROWSER=1` かつ `COPILOT_HUB_PRINT_LAUNCH_URL=1` のときだけ
+ * 標準出力用の `launch-url` 行を返す純関数。
+ */
+export function formatLaunchUrlLine(
+  origin: string,
+  launchToken: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string | null {
+  if (
+    env.COPILOT_HUB_NO_BROWSER === "1" &&
+    env.COPILOT_HUB_PRINT_LAUNCH_URL === "1"
+  ) {
+    return `launch-url ${origin}/#token=${launchToken}`;
+  }
+  return null;
+}
 
 export interface AppDeps {
   engine: Engine;
@@ -56,6 +74,7 @@ export function application(deps: AppDeps): Hono {
   const app = new Hono();
   const { engine, db, webDir, origin } = deps;
   let launchToken = deps.launchToken;
+  let settingsStatusSeq = 0;
   const expires = Date.now() + 60000;
   const sessions = new Map<
     string,
@@ -195,7 +214,10 @@ export function application(deps: AppDeps): Hono {
 
   api.post("/cdp/connect", async (c) => {
     const s = engine.settings();
-    if ((!s.automation && !s.site.trim()) || !s.account.trim()) {
+    const hasCopilot =
+      s.automation && (s.accountKind === "personal" || Boolean(s.account.trim()));
+    const hasSite = Boolean(s.site.trim()) && Boolean(s.account.trim());
+    if (!hasCopilot && !hasSite) {
       throw new Fault("SETUP_REQUIRED", 409);
     }
     const status = deps.connectCdp
@@ -315,7 +337,19 @@ export function application(deps: AppDeps): Hono {
       throw new Fault("USE_SEPARATE_DATA_DIRECTORY", 409);
     }
 
-    return c.json(saveSettings(next));
+    const saved = saveSettings(next);
+    db.event("settings.changed", {});
+    const statusSeq = ++settingsStatusSeq;
+    void engine
+      .driverStatus()
+      .then((status) => {
+        if (statusSeq !== settingsStatusSeq) return;
+        db.event("cdp.status", { state: status.state });
+      })
+      .catch(() => {
+        // driverStatus の再評価失敗や DB 終了後の書き込み失敗で設定保存自体は落とさない
+      });
+    return c.json(saved);
   });
 
   api.get("/events", (c) => {

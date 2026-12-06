@@ -18,7 +18,7 @@ import { memoryRoutes } from "./api/memory";
 import { Store, uid } from "./db/store";
 import { migrate } from "./db/migrate";
 import { Engine } from "./engine/engine";
-import { application, token } from "./api/app";
+import { application, formatLaunchUrlLine, token } from "./api/app";
 
 const base = resolve(__dirname, "..");
 const env = process.env;
@@ -151,6 +151,10 @@ const server = serve(
     console.log("copilot-hub " + origin);
 
     if (env.COPILOT_HUB_NO_BROWSER === "1") {
+      const launchLine = formatLaunchUrlLine(origin, key, env);
+      if (launchLine) {
+        console.log(launchLine);
+      }
       engine.start();
       sync.start();
       return;

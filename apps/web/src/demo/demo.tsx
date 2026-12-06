@@ -243,9 +243,35 @@ const SCENARIOS: Record<string, () => Scenario> = {
             phase: "workers",
             finishedAt: null,
             turns: [run("x").turns[0]],
+            // 自動操作 OFF の run：T1 は手動で貼り戻し済み（開始＝終了）、T2・T3 は手動待ち（実サーバーと同じく未開始）。窓は 1 つも開いていない
             tasks: runningTasks().map((t) =>
-              t.id === "T2" || t.id === "T3" ? { ...t, status: "waiting_user", step: "send", progress: "", modelUsed: null, notes: [], reason: "MANUAL" } : t,
+              t.id === "T1"
+                ? { ...t, startedAt: t.finishedAt, windowOpened: undefined }
+                : t.id === "T2" || t.id === "T3"
+                  ? { ...t, status: "waiting_user", step: "send", progress: "", modelUsed: null, notes: [], reason: "MANUAL", startedAt: null, windowOpened: undefined }
+                  : t,
             ),
+          }),
+        ],
+        [],
+        [],
+      ),
+      { automation: false, cdp: "offline" },
+    ),
+  // 手動で全ワーカーを貼り戻し、統合も手動待ち（窓は 1 つも開いていない：「閉じました」を出さない）
+  "manual-integrate": () =>
+    chat(
+      thread(
+        [
+          run("r-now", {
+            status: "waiting_user",
+            phase: "integrate",
+            finishedAt: null,
+            turns: [
+              run("x").turns[0],
+              { ...run("x").turns[1], status: "waiting_user", step: "send", reason: "MANUAL", startedAt: null, finishedAt: null },
+            ],
+            tasks: run("x").tasks.map((t) => ({ ...t, notes: [], modelUsed: t.model, startedAt: t.finishedAt, windowOpened: undefined })),
           }),
         ],
         [],
@@ -483,6 +509,23 @@ const SCENARIOS: Record<string, () => Scenario> = {
   }),
   "memory-inbox": () => ({ route: { view: "memory" }, overview: overview({ pending: 0 }), memoryTab: "inbox" }),
   settings: () => ({ route: { view: "settings" } }),
+  "settings-personal": () => ({
+    route: { view: "settings" },
+    cdp: "ready",
+    settings: { accountKind: "personal", account: "", copilotUrl: "https://m365.cloud.microsoft/chat" },
+  }),
+  // 個人＋SharePoint 未使用でサインインが要る：「職場アカウントにサインイン」と出さない
+  "settings-personal-signin": () => ({
+    route: { view: "settings" },
+    cdp: "signin_required",
+    settings: { accountKind: "personal", account: "", copilotUrl: "https://copilot.cloud.microsoft/chat", site: "" },
+  }),
+  "settings-personal-sp": () => ({
+    route: { view: "settings" },
+    automation: false,
+    cdp: "offline",
+    settings: { automation: false, accountKind: "personal", account: "", copilotUrl: "https://copilot.cloud.microsoft/chat", site: "https://（会社のSharePoint）/sites/（チーム名）" },
+  }),
   "settings-sp-missing": () => ({ route: { view: "settings" }, automation: false, cdp: "offline", settings: { automation: false, account: "", site: "https://（会社のSharePoint）/sites/（チーム名）" } }),
   "settings-sp-ready": () => ({ route: { view: "settings" }, automation: false, cdp: "offline", settings: { automation: false, site: "https://（会社のSharePoint）/sites/（チーム名）", baseFolder: "General/copilot-hub-memory" } }),
   "settings-sp-signin": () => ({ route: { view: "settings" }, automation: false, cdp: "signin_required", settings: { automation: false, site: "https://（会社のSharePoint）/sites/（チーム名）" } }),
@@ -654,7 +697,9 @@ export function DemoApp({ state }: { state: string }) {
     health: health(cdp, sc.automation ?? true),
     cdpState: cdp,
     overview: sc.overview ?? overview(),
+    accountKind: sc.settings?.accountKind ?? SETTINGS.accountKind,
     account: sc.settings?.account ?? SETTINGS.account,
+    settings: { ...SETTINGS, ...sc.settings },
     site: sc.settings?.site ?? SETTINGS.site,
     stream: sc.stream ?? "open",
     now: DEMO_NOW,

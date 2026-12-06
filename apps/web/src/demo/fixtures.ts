@@ -63,6 +63,8 @@ export function task(
     attachments: [],
     dependsOn: [],
     reason: "",
+    // 自動で動いたタスクはワーカー窓を開いている（未開始・順番待ちは開いていない）。手動のタスクは各状態で外す
+    windowOpened: status === "waiting" || status === "queued" ? undefined : true,
     ...opts,
   };
 }
@@ -385,6 +387,7 @@ export const CONFLICT: Conflict = {
 
 export const SETTINGS: Settings = {
   automation: true,
+  accountKind: "work",
   account: "（職場アカウント）",
   copilotUrl: "https://m365.cloud.microsoft/chat",
   cdpPort: 9222,
@@ -397,7 +400,7 @@ export const SETTINGS: Settings = {
 export function health(state: HealthAuthenticated["cdp"]["state"] = "ready", automation = true): HealthAuthenticated {
   return {
     ok: true,
-    version: "1.0.0",
+    version: "1.0.1",
     device: "desk-01",
     dataDir: String.raw`C:\Users\（ユーザー名）\AppData\Local\copilot-hub\data`,
     automation,

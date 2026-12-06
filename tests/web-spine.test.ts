@@ -6,6 +6,7 @@ import {
   buildSpine,
   buildTrack,
   expandedRunIds,
+  openedWorkerWindow,
   pickAnswer,
   runAttention,
   sendMode,
@@ -31,6 +32,8 @@ function task(id: string, status: TaskView["status"], extra: Partial<TaskView> =
     attachments: [],
     dependsOn: [],
     reason: "",
+    // 既定は「自動で動き、ワーカー窓を開いた」タスク（未開始・順番待ちは窓なし）
+    windowOpened: status === "waiting" || status === "queued" ? undefined : true,
     ...extra,
   };
 }
@@ -392,4 +395,134 @@ test("対応表：終了していない run には必ず run 単位の中止が�
   assert.equal(buildSpine(SCENES.attachWorker, [], [], T0).cancelAt, "foot");
   assert.equal(buildSpine(SCENES.manualPlan, [], [], T0).cancelAt, "attention");
   for (const st of ["done", "cancelled", "failed"] as const) assert.equal(buildSpine(run({ status: st }), [], [], T0).cancelAt, null);
+});
+
+test("手動モード：ワーカー窓を開いていない run で「ワーカー用ウィンドウを閉じました」と出さない", () => {
+  // 手動の貼り戻しは、未開始のタスクに startedAt＝finishedAt を入れる（engine.ts submitManualResponse）。窓は開かない
+  const manualDone = (id: string) => task(id, "done", { startedAt: T0 + 5_000, finishedAt: T0 + 5_000, windowOpened: undefined });
+  const s = buildSpine(run({ tasks: [manualDone("T1"), manualDone("T2")] }), [msg("final")], [], T0);
+  assert.equal(s.workers.windowsLine, "");
+  // 手動で貼り戻したレーンに「0分00秒」を出さない
+  assert.equal(s.workers.lanes[0].elapsed, "");
+  // 統合段でも同じ
+  const integ = buildSpine(
+    run({
+      status: "waiting_user",
+      phase: "integrate",
+      finishedAt: null,
+      tasks: [manualDone("T1"), manualDone("T2")],
+      turns: [turn("plan", "plan", "done"), turn("integrate-1", "integrate", "waiting_user", { reason: "MANUAL", startedAt: null })],
+    }),
+    [],
+    [],
+    T0,
+  );
+  assert.equal(integ.workers.windowsLine, "");
+  // 自動で窓を開いたタスクと、手動で貼り戻したタスクが混ざる run：開いた分だけ数える
+  const mixed = buildSpine(run({ tasks: [task("T1", "done"), manualDone("T2"), task("T3", "done")] }), [msg("final")], [], T0);
+  assert.equal(mixed.workers.windowsLine, "ワーカー用ウィンドウ 2 つを閉じました");
+  assert.equal(openedWorkerWindow(task("T1", "waiting_user", { reason: "MANUAL", startedAt: null, windowOpened: undefined })), false);
+  assert.equal(openedWorkerWindow({ windowOpened: undefined }), false);
+  assert.equal(openedWorkerWindow({ windowOpened: false }), false);
+  assert.equal(openedWorkerWindow({ windowOpened: true }), true);
+});
+
+test("windowOpened：窓を開く前に失敗して手動で確定した run では「閉じました」を出さない（時刻から推測しない）", () => {
+  // 起動段で失敗（窓は開けていない）→ needs_attention → 手動で貼り戻して確定。開始＜終了になるが窓は開いていない
+  const failedThenManual = (id: string) =>
+    task(id, "done", { step: "launch", startedAt: T0, finishedAt: T0 + 95_000, windowOpened: undefined, notes: [{ code: "INFO", text: "手動で確定", at: T0 + 95_000 }] });
+  const s = buildSpine(run({ tasks: [failedThenManual("T1"), failedThenManual("T2")] }), [msg("final")], [], T0 + 200_000);
+  assert.equal(s.workers.windowsLine, "");
+  // v1.0.0 で保存された run（windowOpened が無い）も数えない
+  const legacy = buildSpine(run({ tasks: [task("T1", "done", { windowOpened: undefined })] }), [msg("final")], [], T0 + 200_000);
+  assert.equal(legacy.workers.windowsLine, "");
+  // 自動で窓を開いた run では出す
+  const auto = buildSpine(run({ tasks: [task("T1", "done"), task("T2", "done")] }), [msg("final")], [], T0 + 200_000);
+  assert.equal(auto.workers.windowsLine, "ワーカー用ウィンドウ 2 つを閉じました");
+  // 窓を開いたあと失敗して手動で確定したタスクは数える（窓は実際に開いて閉じた）
+  const opened = buildSpine(run({ tasks: [task("T1", "done", { startedAt: T0 + 5_000, finishedAt: T0 + 5_000 })] }), [msg("final")], [], T0 + 200_000);
+  assert.equal(opened.workers.windowsLine, "ワーカー用ウィンドウ 1 つを閉じました");
+});
+
+test("windowOpened：「稼働中」は窓を開いて実行中のタスクだけを数える（順番待ち・起動前は数えない）", () => {
+  const r = run({
+    status: "running",
+    phase: "workers",
+    finishedAt: null,
+    tasks: [
+      task("T1", "running"),
+      task("T2", "running", { step: "launch", windowOpened: undefined }),
+      task("T3", "queued", { startedAt: null }),
+    ],
+  });
+  const s = buildSpine(r, [], [], T0 + 10_000);
+  assert.equal(s.workers.windowsLine, "ワーカー用ウィンドウ 1 つが稼働中");
+  // まだどの窓も開いていない：稼働中とも閉じましたとも言わない
+  const none = buildSpine(run({ ...r, tasks: [task("T1", "running", { step: "launch", windowOpened: undefined })] }), [], [], T0 + 10_000);
+  assert.equal(none.workers.windowsLine, "");
+});
+
+test("手動モード：統合の手動待ちは「統合の途中で止まっています」ではなく手動待ちの文言", () => {
+  const base = {
+    status: "waiting_user" as const,
+    phase: "integrate" as const,
+    finishedAt: null,
+    tasks: [task("T1", "done"), task("T2", "done")],
+  };
+  const manual = buildSpine(
+    run({ ...base, turns: [turn("plan", "plan", "done"), turn("integrate-1", "integrate", "waiting_user", { reason: "MANUAL" })] }),
+    [],
+    [],
+    T0,
+  );
+  assert.match(manual.answer.pendingLine, /^統合は手動待ち/);
+  assert.equal(manual.answer.manualWait, true);
+  assert.equal(manual.answer.state, "active");
+  // 自動実行で本当に止まった統合（要対応の理由）は従来どおり
+  const stuck = buildSpine(
+    run({ ...base, turns: [turn("plan", "plan", "done"), turn("integrate-1", "integrate", "waiting_user", { reason: "NO_RESPONSE" })] }),
+    [],
+    [],
+    T0,
+  );
+  assert.equal(stuck.answer.pendingLine, "統合の途中で止まっています");
+  assert.equal(stuck.answer.manualWait, false);
+  const failed = buildSpine(
+    run({ ...base, status: "needs_attention", reason: "UNKNOWN_DOM", turns: [turn("plan", "plan", "done"), turn("integrate-1", "integrate", "failed", { reason: "UNKNOWN_DOM" })] }),
+    [],
+    [],
+    T0,
+  );
+  assert.equal(failed.answer.pendingLine, "統合の途中で止まっています");
+});
+
+test("手動モード：直接回答の手動待ちで「作成中」、手動待ちだけのワーカー段で「実行中 0」と出さない", () => {
+  const direct = buildSpine(
+    run({ status: "waiting_user", phase: "plan", mode: "direct", finishedAt: null, tasks: [], turns: [turn("plan", "plan", "waiting_user", { reason: "MANUAL" })] }),
+    [],
+    [],
+    T0,
+  );
+  assert.ok(!direct.answer.pendingLine.includes("作成中"));
+  assert.equal(direct.answer.pendingLine, "回答は手動待ち");
+  // 手動待ちの表示（読み上げ「手動待ち」）は計画の段に出る
+  assert.equal(direct.plan.manualWait, true);
+  const workers = buildSpine(
+    run({
+      status: "waiting_user",
+      phase: "workers",
+      finishedAt: null,
+      tasks: [task("T1", "waiting_user", { reason: "MANUAL", startedAt: null }), task("T2", "waiting_user", { reason: "MANUAL", startedAt: null })],
+    }),
+    [],
+    [],
+    T0,
+  );
+  assert.equal(workers.workers.summary, "完了 0・手動待ち 2");
+  assert.equal(workers.workers.manualWait, true);
+  assert.equal(workers.workers.windowsLine, "");
+  // 自動で動いているときは従来どおり「実行中 N」を出す
+  const auto = buildSpine(run({ status: "running", phase: "workers", finishedAt: null, tasks: [task("T1", "running"), task("T2", "done")] }), [], [], T0);
+  assert.ok(auto.workers.summary.startsWith("実行中 1"));
+  assert.equal(auto.workers.manualWait, false);
 });

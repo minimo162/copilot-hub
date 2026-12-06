@@ -3,13 +3,8 @@ import { Ban, ChevronRight, ClipboardPaste, Copy, Hand, Plug, RotateCw, Triangle
 import type { RunView } from "@hub/contracts";
 import type { AttentionAction, AttentionModel, ManualTarget } from "../../lib/spine";
 import { AsyncButton, BusyGroup, InlineError, useActions } from "../common/parts";
-import { HubApiError } from "../../runtime/api";
-import { NEUTRAL_REASONS, apiErrorText } from "../../lib/labels";
-
-function errText(e: unknown): string {
-  if (e instanceof HubApiError) return apiErrorText(e.code);
-  return e instanceof Error ? e.message : String(e);
-}
+import { NEUTRAL_REASONS } from "../../lib/labels";
+import { errorText as errText } from "../common/errors";
 
 function ActionButton({ run, model, action, onError }: { run: RunView; model: AttentionModel; action: AttentionAction; onError: (m: string | null) => void }) {
   const actions = useActions();

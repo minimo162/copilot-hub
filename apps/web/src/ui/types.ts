@@ -1,4 +1,5 @@
 import type {
+  AccountKind,
   Concurrency,
   Conflict,
   DriverState,
@@ -77,7 +78,11 @@ export interface ShellData {
   health: HealthAuthenticated | null;
   cdpState: DriverState | null;
   overview: MemoryOverview | null;
+  /** 保存済みのアカウント種別（個人では「職場」前提の文言を出さない） */
+  accountKind: AccountKind;
   account: string;
+  /** 保存済みの設定（`settings.changed` で取り直す。未取得なら null） */
+  settings: Settings | null;
   /** 保存済みの SharePoint サイト URL（空＝ローカルのみ） */
   site: string;
   stream: StreamState;

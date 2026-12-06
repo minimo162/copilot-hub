@@ -33,6 +33,7 @@ import {
   getModelVersionTuple,
   matchModelLabel,
   ModelExhaustionTracker,
+  selectCopilotModel,
   selectModelCandidates,
   type ModelInventoryItem,
 } from "../apps/server/src/cdp/models";
@@ -69,6 +70,40 @@ test("モデル純関数：バージョン比較・ラベル照合・上限バ�
   assert.equal(matchModelLabel("Claude Opus…", "Claude Opus 4.5", inv), true);
   assert.equal(matchModelLabel("Opus 4.5", "Claude Opus 4.5", inv), true);
   assert.equal(matchModelLabel("Claude Sonnet 4.5", "Claude Opus 4.5", inv), false);
+
+  // 前方一致ルール（スペース区切り）は personal（allowSpacePrefix: true）限定で work では発火しない
+  const singleProInv: ModelInventoryItem[] = [
+    { label: "Pro Max", subText: "", disabled: false, checked: false, branch: [] },
+  ];
+  assert.equal(matchModelLabel("Pro", "Pro Max", singleProInv), false);
+  const personalLabelInv: ModelInventoryItem[] = [
+    { label: "自動 考える時間の長さを決定します", subText: "", disabled: false, checked: true, branch: [] },
+    { label: "Think Deeper より良い回答のために長く考えます", subText: "", disabled: false, checked: false, branch: [] },
+  ];
+  assert.equal(
+    matchModelLabel("自動", "自動 考える時間の長さを決定します", personalLabelInv),
+    false,
+  );
+  assert.equal(
+    matchModelLabel("自動", "自動 考える時間の長さを決定します", personalLabelInv, {
+      allowSpacePrefix: true,
+    }),
+    true,
+  );
+
+  // work の selectModelCandidates は testId を照合文に含めない（gpt 指定で Claude 項目を誤選択しない）
+  const claudeWithGptTestId: ModelInventoryItem[] = [
+    {
+      label: "Claude Sonnet 4.5",
+      subText: "",
+      testId: "gptSubMenuModelTrigger-Claude",
+      disabled: false,
+      checked: false,
+      branch: ["Claude"],
+    },
+    { label: "Auto", subText: "", disabled: false, checked: true, branch: [] },
+  ];
+  assert.equal(selectModelCandidates(claudeWithGptTestId, ["gpt:latest"]).length, 0);
 
   // 上限バナーモデル名抽出・照合
   const jaBanner =
@@ -524,4 +559,336 @@ test("別モデル名の上限バナーは無視して選択モデルで完了�
   assert.equal(h.notes.length, 0);
   assert.deepEqual(env.driver.exhausted(), []);
   await s.close();
+});
+
+test("personal モード：Magic/Chat/Reasoning を読取でき、opus/sonnet/gpt 指定は auto（自動）へフォールバックして続行・切替 UI 不在でも失敗しない", async () => {
+  const clock = new VirtualClock();
+  const cfg = loadModelsConfig(process.cwd() + "/config");
+  assert.equal(cfg.version, 2);
+  assert.equal(cfg.switcherSelectors[0], "#gptModeSwitcher");
+  assert.ok(cfg.switcherSelectors.includes('button[aria-label$="モデル セレクター"]'));
+  assert.equal(cfg.personal.autoTestId, "gptSubMenuModelTrigger-Magic");
+
+  const personalItems: ModelMenuItem[] = [
+    {
+      label: "自動 考える時間の長さを決定します",
+      subText: "",
+      testId: "gptSubMenuModelTrigger-Magic",
+      trigger: false,
+      checked: false,
+      disabled: false,
+    },
+    {
+      label: "クイック応答 すぐに回答します",
+      subText: "",
+      testId: "gptSubMenuModelTrigger-Chat",
+      trigger: false,
+      checked: false,
+      disabled: false,
+    },
+    {
+      label: "Think Deeper より良い回答のために長く考えます",
+      subText: "",
+      testId: "gptSubMenuModelTrigger-Reasoning",
+      trigger: false,
+      checked: true,
+      disabled: false,
+    },
+  ];
+
+  // 1) selectCopilotModel 直接検証：personal で Think Deeper 選択中から opus 指定 → Magic(自動) へ安全に切替＆フォールバック
+  let open = false;
+  let current = "Think Deeper";
+  let checkedTestId = "gptSubMenuModelTrigger-Reasoning";
+  let receivedItemSelector: string | undefined;
+  const fakePersonalPage: PageTransport = {
+    targetId: "p-1",
+    async call<T>(fn: (...args: never[]) => T | Promise<T>, ...args: unknown[]): Promise<T> {
+      if (fn === (domModelMenuStep as unknown)) {
+        const step = args[0] as ModelMenuStepArgs;
+        receivedItemSelector = step.itemSelector;
+        if (step.op === "open") open = true;
+        else if (step.op === "escape" || step.op === "toggleClose") open = false;
+        else if (step.op === "pick" || step.op === "enter") {
+          const hit = personalItems.find(
+            (x) => (step.testId && x.testId === step.testId) || x.label === step.label,
+          );
+          if (hit) {
+            checkedTestId = hit.testId;
+            current = hit.label.split(" ")[0];
+            open = false;
+          }
+        }
+        return {
+          present: true,
+          open,
+          animating: false,
+          current,
+          items: open
+            ? personalItems.map((x) => ({ ...x, checked: x.testId === checkedTestId }))
+            : [],
+        } as T;
+      }
+      throw new Error(`Unexpected call: ${fn.name}`);
+    },
+    async callObject() {
+      return undefined;
+    },
+    async command<T = Record<string, unknown>>() {
+      return {} as T;
+    },
+    onEvent() {
+      return () => {};
+    },
+    close() {},
+  };
+
+  const outOpus = await selectCopilotModel({
+    page: fakePersonalPage,
+    origin: "https://m365.cloud.microsoft",
+    modelKey: "opus",
+    modelsConfig: cfg,
+    tracker: new ModelExhaustionTracker(),
+    clock,
+    cancelled: () => false,
+    accountKind: "personal",
+  });
+  assert.equal(receivedItemSelector, cfg.personal.itemSelector);
+  assert.equal(outOpus.modelUsed, "auto");
+  assert.equal(outOpus.fallbackReason, "unavailable");
+  assert.equal(outOpus.result, "selected");
+  assert.equal(checkedTestId, "gptSubMenuModelTrigger-Magic");
+  assert.deepEqual(
+    outOpus.inventory.map((x) => x.testId),
+    [
+      "gptSubMenuModelTrigger-Magic",
+      "gptSubMenuModelTrigger-Chat",
+      "gptSubMenuModelTrigger-Reasoning",
+    ],
+  );
+
+  // 1b) personal のメニュー項目に aria-haspopup（trigger: true）が付いていても在庫として読める・選べる
+  let haspopupOpen = false;
+  let haspopupCurrent = "Think Deeper";
+  let haspopupChecked = "gptSubMenuModelTrigger-Reasoning";
+  const haspopupPage: PageTransport = {
+    ...fakePersonalPage,
+    async call<T>(fn: (...args: never[]) => T | Promise<T>, ...args: unknown[]): Promise<T> {
+      if (fn === (domModelMenuStep as unknown)) {
+        const step = args[0] as ModelMenuStepArgs;
+        if (step.op === "open") haspopupOpen = true;
+        else if (step.op === "escape" || step.op === "toggleClose") haspopupOpen = false;
+        else if (step.op === "pick" || step.op === "enter") {
+          const hit = personalItems.find(
+            (x) => (step.testId && x.testId === step.testId) || x.label === step.label,
+          );
+          if (hit) {
+            haspopupChecked = hit.testId;
+            haspopupCurrent = hit.label.split(" ")[0];
+            haspopupOpen = false;
+          }
+        }
+        return {
+          present: true,
+          open: haspopupOpen,
+          animating: false,
+          current: haspopupCurrent,
+          items: haspopupOpen
+            ? personalItems.map((x) => ({
+                ...x,
+                trigger: true,
+                checked: x.testId === haspopupChecked,
+              }))
+            : [],
+        } as T;
+      }
+      throw new Error(`Unexpected call: ${fn.name}`);
+    },
+  };
+  const outHaspopup = await selectCopilotModel({
+    page: haspopupPage,
+    origin: "https://m365.cloud.microsoft",
+    modelKey: "gpt",
+    modelsConfig: cfg,
+    tracker: new ModelExhaustionTracker(),
+    clock,
+    cancelled: () => false,
+    accountKind: "personal",
+  });
+  assert.equal(outHaspopup.inventory.length, 3);
+  assert.equal(outHaspopup.result, "selected");
+  assert.equal(outHaspopup.modelUsed, "auto");
+  assert.equal(haspopupChecked, "gptSubMenuModelTrigger-Magic");
+
+  // 2) 切替 UI が見つからない場合も失敗せず modelUsed="auto" で続行
+  const noSwitcherPage: PageTransport = {
+    ...fakePersonalPage,
+    async call<T>(fn: (...args: never[]) => T | Promise<T>): Promise<T> {
+      if (fn === (domModelMenuStep as unknown)) {
+        return { present: false, open: false, animating: false, current: "", items: [] } as T;
+      }
+      throw new Error(`Unexpected call: ${fn.name}`);
+    },
+  };
+  const outMissing = await selectCopilotModel({
+    page: noSwitcherPage,
+    origin: "https://copilot.cloud.microsoft",
+    modelKey: "sonnet",
+    modelsConfig: cfg,
+    tracker: new ModelExhaustionTracker(),
+    clock,
+    cancelled: () => false,
+    accountKind: "personal",
+  });
+  assert.equal(outMissing.result, "switcher_not_found");
+  assert.equal(outMissing.modelUsed, "auto");
+  assert.equal(outMissing.fallbackReason, "unavailable");
+
+  // 3) ドライバー経由で personal + opus 指定 → MODEL_UNAVAILABLE note 付きで modelUsed="auto" 完走
+  let editor = "";
+  let users = 0;
+  const pageWithNoSwitcher: PageTransport = {
+    targetId: "p-main",
+    async call<T>(fn: (...args: never[]) => T | Promise<T>, ...args: unknown[]): Promise<T> {
+      if (fn === (domVerifyOrigin as unknown)) return { ok: true, origin: "https://copilot.cloud.microsoft" } as T;
+      if (fn === (domReadScreenState as unknown)) {
+        return {
+          ready: true,
+          originMatches: true,
+          inputVisible: true,
+          sendExists: true,
+          attachExists: true,
+          attachButtonExists: true,
+          modelSwitcherExists: false,
+          surface: "chat",
+          homeComposer: false,
+          selector: "#m365-chat-editor-target-element",
+          signinRequired: false,
+          accountStatus: "skip",
+          workModeOk: true,
+          workModeAmbiguous: false,
+          url: "https://copilot.cloud.microsoft/chat",
+          title: "チャット | Microsoft Copilot",
+          readyState: "complete",
+        } as T;
+      }
+      if (fn === (domReadFreshProbe as unknown)) {
+        return {
+          url: "https://copilot.cloud.microsoft/chat",
+          path: "/chat",
+          home: true,
+          users,
+          editorLen: editor.length,
+          chips: 0,
+          tempChat: false,
+          tempLabel: "",
+          tempToggles: 0,
+        } as T;
+      }
+      if (fn === (domModelMenuStep as unknown)) {
+        return { present: false, open: false, animating: false, current: "", items: [] } as T;
+      }
+      if (fn === (domFocusChatInput as unknown)) return { ok: true, sel: "#editor" } as T;
+      if (fn === (domSetEditorCaret as unknown)) return { ok: true, moved: false } as T;
+      if (fn === (domSetEditorCaretEnd as unknown)) return { ok: true } as T;
+      if (fn === (domReadChatInput as unknown)) return { found: true, text: editor } as T;
+      if (fn === (domClickSend as unknown)) {
+        users++;
+        editor = "";
+        return { clicked: true, label: "送信", candidates: [] } as T;
+      }
+      if (fn === (domReadReplyInfo as unknown)) {
+        return {
+          panels: 0,
+          progress: 0,
+          progressLabel: "",
+          activityLen: 0,
+          activity: "0/0",
+          text: "個人面で自動フォールバック完了",
+          answerHtml: "<p>個人面で自動フォールバック完了</p>",
+          copyReady: true,
+          count: users,
+          codes: [],
+          limit: null,
+          busy: null,
+          limitIn: null,
+          busyIn: null,
+          url: "https://copilot.cloud.microsoft/chat/conversation/4c510778-c225-48e6-8acd-4c76412b6ca9",
+          conversation: "4c510778-c225-48e6-8acd-4c76412b6ca9",
+          banner: null,
+          bannerText: "",
+          error: null,
+          errorText: "",
+          users,
+          generating: false,
+          stopVisible: false,
+          streamingVisible: false,
+        } as T;
+      }
+      void args;
+      throw new Error(`Unexpected call: ${fn.name}`);
+    },
+    async callObject() {
+      return undefined;
+    },
+    async command<T = Record<string, unknown>>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+      if (method === "Input.insertText" && typeof params.text === "string") editor += params.text;
+      if (method === "Input.dispatchKeyEvent" && params.key === "Backspace") editor = "";
+      return {} as T;
+    },
+    onEvent() {
+      return () => {};
+    },
+    close() {},
+  };
+
+  const personalSettings = settingsSchema.parse({
+    automation: true,
+    accountKind: "personal",
+    account: "",
+    copilotUrl: "https://m365.cloud.microsoft/chat",
+  });
+  const driver = createCopilotDriver({
+    settings: () => personalSettings,
+    configDir: process.cwd() + "/config",
+    transport: {
+      async listTargets() {
+        return [
+          {
+            id: "p-main",
+            type: "page",
+            url: "https://copilot.cloud.microsoft/chat",
+            webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/page/p-main",
+          },
+        ];
+      },
+      async connectTarget() {
+        return pageWithNoSwitcher;
+      },
+      async createTarget() {
+        return "p-main";
+      },
+      async getWindowForTarget() {
+        return 1;
+      },
+      async setWindowBounds() {},
+      async closeTarget() {
+        return true;
+      },
+    },
+    clock,
+    selectors: { ...defaultSelectorsConfig(), minSendIntervalMs: 0 },
+    modelsConfig: cfg,
+  });
+
+  const session = await driver.open("orchestrator", 0, 1);
+  const h = makeHooks();
+  const res = await session.turn(
+    { prompt: "personal opus fallback", model: "opus", attachments: [], expectedTurnIndex: 1 },
+    h.hooks,
+  );
+  assert.equal(res.modelUsed, "auto");
+  assert.equal(res.html, "<p>個人面で自動フォールバック完了</p>");
+  assert.deepEqual(h.notes, ["MODEL_UNAVAILABLE"]);
+  await session.close();
 });
