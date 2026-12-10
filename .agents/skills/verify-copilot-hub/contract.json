@@ -1,0 +1,52 @@
+{
+  "app": "copilot-hub",
+  "type": "A+C",
+  "entrypoints": [
+    {
+      "id": "main",
+      "kind": "cmd",
+      "fromArtifact": "dist/release/copilot-hub-v<version>-win-x64.zip",
+      "relativePath": "copilot-hub/start.cmd",
+      "extractTo": "%TEMP%/<runToken>/配布 テスト (1)/",
+      "motwZoneId": 3,
+      "env": {
+        "COPILOT_HUB_DATA_DIR": "%TEMP%/<runToken>/data",
+        "COPILOT_HUB_PORT": "<ephemeral>",
+        "COPILOT_HUB_NO_BROWSER": "1",
+        "COPILOT_HUB_PRINT_LAUNCH_URL": "1",
+        "COPILOT_HUB_EDGE_PROFILE_DIR": { "fast": "%TEMP%/<runToken>/edge-profile", "live": "%LOCALAPPDATA%/vpack/edge/copilot" }
+      }
+    }
+  ],
+  "launchTimeoutSec": 40,
+  "stepTimeoutSec": {
+    "01-Launch": 60,
+    "02-Doctor": 60,
+    "03-Drive": { "fast": 360, "live": 900 },
+    "04-Evidence": 60,
+    "05-Cleanup": 60
+  },
+  "stallTimeoutSec": { "local": 90, "copilot": 240 },
+  "tiers": {
+    "fast": { "maxMinutes": 5, "remote": "none (manual fallback only)", "stallTimeoutSec": 90, "doctorMutex": "Local\\CopilotHubVerifyDoctor_<runToken>" },
+    "live": {
+      "maxMinutes": 15,
+      "remote": "home-m365 copilot.cloud.microsoft / m365.cloud.microsoft (work mode, auto model, 1 round trip, retry <= 1)",
+      "stallTimeoutSec": 240,
+      "mutex": "Global\\HomeM365CopilotVerifyLock",
+      "edgeProfile": "%LOCALAPPDATA%/vpack/edge/copilot",
+      "accountSource": "COPILOT_HUB_VERIFY_ACCOUNT or %LOCALAPPDATA%/vpack/verify-sandbox.json copilotHubAccount",
+      "sharePointSitePath": "/sites/verify-sandbox"
+    }
+  },
+  "viewports": ["1280x900", "390x844"],
+  "webChecks": { "consoleErrors": 0, "pageErrors": 0, "http4xx5xx": 0, "cspViolations": 0, "cls": 0 },
+  "processMatch": {
+    "runTokenPrefix": "verify-run-",
+    "imageNames": ["cmd.exe", "node.exe", "ego.exe", "msedge.exe", "powershell.exe"]
+  },
+  "requiredFeatures": {
+    "fast": ["F-01", "F-02"],
+    "live": ["F-01", "F-02"]
+  }
+}

@@ -128,6 +128,7 @@ export const selectorsConfigSchema = z.object({
     'button[aria-pressed="true"][aria-label="職場"]',
     'button[aria-pressed="true"][aria-label="Work"]',
     '[aria-selected="true"][data-mode="work"]',
+    'button[role="switch"][aria-checked="true"][aria-label="Work IQ"]',
   ]),
   account: strArr.default([
     '#mectrl_main_trigger[aria-label*="@"]',

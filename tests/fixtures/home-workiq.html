@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <title>Microsoft 365 Copilot</title>
+  </head>
+  <body>
+    <!-- 2026-12 の職場 Copilot（copilot.cloud.microsoft/home）を実機で採取した構造の要点。
+         画面にメールは無く「氏名, 職場アカウント」だけ。職場／Web のタブは無く「Work IQ」スイッチ（role=switch）になった。 -->
+    <header>
+      <div class="R09Rd0JW" role="button" tabindex="0" aria-label="テスト ユーザー, 職場アカウント"></div>
+    </header>
+    <main>
+      <div role="radiogroup">
+        <button class="MWlDY05X aU5Ma3VE" role="radio" aria-checked="true" aria-label="チャット">チャット</button>
+        <button class="MWlDY05X" role="radio" aria-checked="false" aria-label="Cowork">Cowork</button>
+      </div>
+      <div id="composer-root">
+        <span class="fai-EditorInput__input" role="textbox" contenteditable="true" aria-label="Copilot にメッセージしてください"></span>
+        <button class="fui-Button fai-bebop" role="switch" aria-checked="true" aria-label="Work IQ">Work IQ</button>
+        <button class="fai-SendButton" type="button" aria-label="送信">送信</button>
+        <input id="upload-file-button" type="file" accept=".txt,text/plain,.pdf" />
+      </div>
+    </main>
+  </body>
+</html>

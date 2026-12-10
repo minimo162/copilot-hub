@@ -264,7 +264,25 @@ export function domReadScreenState(args: ScreenStateArgs): ScreenStateResult {
         }
         accountStatus = personalMatched ? "ok" : "pending";
       } else {
-        accountStatus = "pending";
+        // 現行の職場 Copilot（/home）は画面にメールを出さない（「氏名, 職場アカウント」だけ）。
+        // ページが持つサインイン中の UPN を読み取り専用で照合する（クリックで画面を変えない）。
+        const auth = (window as unknown as {
+          nestedAppAuthService?: {
+            identity?: { userPrincipalName?: unknown; loginHint?: unknown };
+            user?: { profile?: { upn?: unknown } };
+          };
+        }).nestedAppAuthService;
+        const upn = [
+          auth?.identity?.userPrincipalName,
+          auth?.user?.profile?.upn,
+          auth?.identity?.loginHint,
+        ].find((v): v is string => typeof v === "string" && v.includes("@"));
+        if (upn) {
+          accountStatus =
+            upn.trim().toLowerCase() === args.account.trim().toLowerCase() ? "ok" : "mismatch";
+        } else {
+          accountStatus = "pending";
+        }
       }
     }
   }

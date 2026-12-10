@@ -22,6 +22,7 @@
     "scan": "node scripts/scan-public.ts",
     "verify-zip": "node scripts/verify-zip.ts",
     "release:verify": "node scripts/release-verify.ts",
+    "verify": "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .agents/skills/verify-copilot-hub/scripts/Invoke-Verify.ps1 -Tier Fast && powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File %USERPROFILE%/.agents/skills/assert-evidence/scripts/Test-VerifyEvidence.ps1 -RepoRoot . -RequiredTier fast -RequiredFeatureIds \"F-01,F-02\" -ScanPaths \".agents/skills/verify-copilot-hub/fixtures\"",
     "shots": "tsx scripts/shots.ts"
   },
   "devDependencies": {

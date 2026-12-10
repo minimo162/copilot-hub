@@ -155,6 +155,43 @@ test("/home 画面ゲート許可と ?auth=2 でのサインイン誤判定防�
   }
 });
 
+test("現行 /home（Work IQ スイッチ・画面にメール無し）：職場モードと UPN でアカウントを照合する", () => {
+  const env = loadFixture("home-workiq.html", "https://copilot.cloud.microsoft/home");
+  const read = (account: string) =>
+    env.run<ScreenStateResult>(domReadScreenState, {
+      inputSelectors: selectors.input,
+      fileSelectors: [...selectors.fileInput, ...selectors.fileInputFallback],
+      modeSelectors: selectors.mode,
+      accountSelectors: selectors.account,
+      accountKind: "work",
+      copilotUrl: "https://m365.cloud.microsoft/chat",
+      surfaceHosts: [...COPILOT_SURFACE_HOSTS],
+      homePathRegex: selectors.newChatPathRegex,
+      account,
+    });
+  try {
+    // UPN がまだページに無い間は照合を保留（不一致にしない）
+    const pending = read("owner@example.invalid");
+    assert.equal(pending.ready, true);
+    assert.equal(pending.workModeOk, true);
+    assert.equal(pending.accountStatus, "pending");
+
+    (env.window as unknown as Record<string, unknown>).nestedAppAuthService = {
+      identity: { userPrincipalName: "Owner@Example.invalid", loginHint: "owner@example.invalid" },
+      user: { profile: { upn: "owner@example.invalid" } },
+    };
+    assert.equal(read("owner@example.invalid").accountStatus, "ok");
+    assert.equal(read("other@example.invalid").accountStatus, "mismatch");
+
+    // Work IQ を OFF（Web のみ）にすると職場モード未選択
+    env.document.querySelector('[aria-label="Work IQ"]')!.setAttribute("aria-checked", "false");
+    assert.equal(read("owner@example.invalid").workModeOk, false);
+  } finally {
+    Reflect.deleteProperty(env.window, "nestedAppAuthService");
+    env.cleanup();
+  }
+});
+
 test("一時的なチャット検知とトグル解除、新規ボタン探索で一時的なチャット・履歴を誤クリックしない", () => {
   const env = loadFixture("home-composer.html", "https://m365.cloud.microsoft/home");
   try {

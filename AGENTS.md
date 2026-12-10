@@ -24,6 +24,9 @@
 - テスト用の DOM（`tests/fixtures/`）は、実機で採取した入れ子どおりに作る。複数の属性を 1 要素にまとめると、実物では落ちる実装が通る。
 - 回答の解析（`apps/server/src/roles/output.ts`）は、実機で採取した回答の HTML（`tests/fixtures/personal-*.html`）を通して確かめる。個人の Copilot はコードブロックに `pre` を使わず、手書きの `pre > code` だけのテストでは実機で計画 JSON を読めない不具合を見逃した。
 - 実機の DOM を採取するときは、Hub と同じ起動引数で専用 Edge を起動する。素の引数で起動した Edge はサインイン画面で止まった。
+- 現行の職場 Copilot（`copilot.cloud.microsoft/home`）は「職場／Web」タブが無く「Work IQ」スイッチ（`role=switch`・`aria-checked`）で職場モードを判定する。新しい面のセレクタは既存の列の末尾に足す。
+- 現行の職場 Copilot は画面にメールを出さない（「氏名, 職場アカウント」だけ）。アカウント照合はページの `nestedAppAuthService` の UPN を読み取り専用で使い、アカウント マネージャーを開くクリックはしない。
+- 専用 Edge プロファイルのサインイン（`Preferences` の `account_info`）と Copilot の Web セッションのアカウントは別のことがある。照合に使う職場アカウントは Web セッション側（SharePoint の `currentuser` など）から取る。
 - 完了を待たずに走らせる再評価（`void` で流す Promise）には世代番号を付け、最新の結果だけを発行する。古い結果で重複抑止のキーも書き換えない。
 
 ## Web UI
@@ -52,3 +55,8 @@
 - 並行作業では所有ファイルを分け、リポジトリ全体のゲートは全員の完了後に 1 回で通す。
 - 長いゲートや委譲の前に、ドライブの空き容量を確かめる。空きが 0 になると作業の保存に失敗して担当が途中で落ちる。落ちたら、対象ファイルの更新時刻と `git diff` で途中の編集が無いことを確かめてから出し直す。
 - CDP の自動操作（モデル切替・添付・ワーカー窓の配置）と SharePoint 同期は、実機で確かめるまで「未検証」と書く。
+
+## 実物検証（pstack）
+- 完了報告は `verify-copilot-hub` 実行後に `Test-VerifyEvidence.ps1` が exit 0 を返した場合のみ。末尾に出力どおりの `VERIFY-EVIDENCE-OK tier=<fast|live> app=copilot-hub manifest=<path>` を付ける（`npm run release:verify` は ZIP 確定直後に Fast と証跡ゲートまで通す）。
+- 通常修正は Tier Fast（`npm run verify`）。Copilot の画面（CDP・セレクタ・プロンプト・添付回収）・`start.cmd`・起動とプロセス管理・SharePoint 同期の変更と版を上げる出荷前は Tier Live（`Global\HomeM365CopilotVerifyLock` 下で直列 1 レーン、Fast は KMSI プロファイルに触れない）。SharePoint の書込先は `/sites/verify-sandbox` 配下のみ。
+- `.claude\skills\verify-copilot-hub` はジャンクション。移動・再クローン後は `cmd /c mklink /J .claude\skills\verify-copilot-hub .agents\skills\verify-copilot-hub` で作り直す。
