@@ -24,7 +24,7 @@ import type { Engine } from "../engine/engine";
 import type { DriverStatus } from "../ports";
 import { runsRoutes } from "./runs";
 
-export const APP_VERSION = "1.0.1";
+export const APP_VERSION = "1.0.2";
 
 export const token = (): string => randomBytes(32).toString("base64url");
 

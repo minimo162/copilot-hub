@@ -10,7 +10,7 @@ Copilot Hub は独立した非公式の MIT ライセンスのプロジェクト
 
 ## レベル 0　手動で使う（設定ゼロ）
 
-1. Windows x64 で `copilot-hub-v1.0.1-win-x64.zip` を右クリックし、**すべて展開**を選びます。展開先の `copilot-hub\start.cmd` を開くと、通常の Edge に Hub の画面が開きます。使用中はコマンド画面を開いたままにします。
+1. Windows x64 で `copilot-hub-v1.0.2-win-x64.zip` を右クリックし、**すべて展開**を選びます。展開先の `copilot-hub\start.cmd` を開くと、通常の Edge に Hub の画面が開きます。使用中はコマンド画面を開いたままにします。
 2. 下端の入力欄に依頼を書き、必要ならファイルを添えて送信します（Enter で送信、Shift+Enter で改行）。
 3. 自動操作が OFF のあいだは、各段（計画・各ワーカー・統合）に「手動で進めます」の 3 手順が出ます。
    1. **プロンプトをコピー**を押す
@@ -62,6 +62,6 @@ npm test                 # 全テスト
 npm run release:verify   # lint → typecheck → test → build → package → 公開輸送スキャン → ZIP 展開現物テスト → SHA-256
 ```
 
-`npm run release:verify` は途中で失敗すると非 0 で止まります。成功すると `dist/release/copilot-hub-v1.0.1-win-x64.zip` と `.zip.sha256` ができます。初回の `package` は Node.js 公式の `SHASUMS256.txt` と LICENSE を取得するためインターネット接続が必要です（`dist/.cache` に保存され、2 回目以降はオフラインで動きます）。ZIP の展開現物テスト自体はネットワークを使いません。
+`npm run release:verify` は途中で失敗すると非 0 で止まります。成功すると `dist/release/copilot-hub-v1.0.2-win-x64.zip` と `.zip.sha256` ができます。初回の `package` は Node.js 公式の `SHASUMS256.txt` と LICENSE を取得するためインターネット接続が必要です（`dist/.cache` に保存され、2 回目以降はオフラインで動きます）。ZIP の展開現物テスト自体はネットワークを使いません。
 
 構成と契約は [設計](docs/design.md)、脆弱性の報告は [SECURITY.md](SECURITY.md) を参照してください。

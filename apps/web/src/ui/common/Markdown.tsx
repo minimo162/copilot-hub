@@ -1,4 +1,5 @@
 import { isValidElement, type ReactNode } from "react";
+import type { Nodes, Root } from "mdast";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { remarkEvidence } from "../../lib/evidence";
@@ -42,10 +43,29 @@ const components: Components = {
   ),
 };
 
+// サーバーは表の区切りと区別するため、縦棒直前の N 本を 2N+1 本にする。
+// remark-gfm は通常セルで N 本、インラインコードでは 2N 本を返す。
+// コード内のその箇所だけを戻し、パスの区切りや表の外のコードには触れない。
+function remarkTableCode() {
+  function walk(node: Nodes, inCell: boolean): void {
+    if (inCell && node.type === "inlineCode") {
+      node.value = node.value.replace(/\\+/g, (slashes, offset: number, text: string) =>
+        text[offset + slashes.length] === "|" && slashes.length % 2 === 0
+          ? slashes.slice(0, slashes.length / 2)
+          : slashes,
+      );
+    }
+    if ("children" in node) {
+      for (const child of node.children) walk(child, inCell || node.type === "tableCell");
+    }
+  }
+  return (tree: Root) => walk(tree, false);
+}
+
 export function Markdown({ text }: { text: string }) {
   return (
     <div className="md">
-      <ReactMarkdown remarkPlugins={[remarkGfm, remarkEvidence]} skipHtml urlTransform={safeUrl} components={components}>
+      <ReactMarkdown remarkPlugins={[remarkGfm, remarkTableCode, remarkEvidence]} skipHtml urlTransform={safeUrl} components={components}>
         {text}
       </ReactMarkdown>
     </div>

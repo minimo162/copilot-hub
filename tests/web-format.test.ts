@@ -1,5 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { parseHTML } from "linkedom";
+import { Markdown } from "../apps/web/src/ui/common/Markdown.tsx";
+import { domToMarkdown } from "../apps/server/src/roles/output.ts";
 import { diffCounts, diffRows } from "../apps/web/src/lib/diff.ts";
 import { evidenceWorkers, remarkEvidence, splitEvidence } from "../apps/web/src/lib/evidence.ts";
 import { formatBytes, formatDependsOn, formatElapsed, formatIdRange, formatRelative } from "../apps/web/src/lib/format.ts";
@@ -7,6 +12,21 @@ import { describeReason, reasonCode } from "../apps/web/src/lib/labels.ts";
 import { categoryCounts, filterLedger, ledgerRows } from "../apps/web/src/lib/memory.ts";
 import { formatRoute, parseRoute, tokenFromHash } from "../apps/web/src/lib/route.ts";
 import { parseDraft } from "../apps/web/src/lib/draft.ts";
+
+test("表の縦棒と直前のバックスラッシュを通常セル・コードともに往復できる", () => {
+  const render = (text: string) => parseHTML(renderToStaticMarkup(createElement(Markdown, { text }))).document;
+  for (let count = 0; count <= 8; count++) {
+    const value = "A" + "\\".repeat(count) + "|B";
+    const input = "<table><tr><th>普通</th><th>コード</th><th>隣</th></tr>" +
+      `<tr><td>${value}</td><td><strong><code>${value}</code></strong></td><td>120</td></tr></table>`;
+    const doc = render(domToMarkdown(input));
+    assert.deepEqual(Array.from(doc.querySelectorAll("td"), td => td.textContent), [value, value, "120"]);
+    assert.equal(doc.querySelector("td strong code")?.textContent, value);
+  }
+  const outside = "a\\\\|b";
+  const raw = "`" + outside + "`\n\n| A | B |\n| --- | --- |\n| `x\\|y` | `C:\\\\dir` |";
+  assert.deepEqual(Array.from(render(raw).querySelectorAll("code"), el => el.textContent), [outside, "x|y", "C:\\\\dir"]);
+});
 
 test("formatElapsed: 分秒・時間", () => {
   assert.equal(formatElapsed(0), "0分00秒");

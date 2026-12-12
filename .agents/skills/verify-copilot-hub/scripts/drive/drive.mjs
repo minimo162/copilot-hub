@@ -316,7 +316,9 @@ export async function main(cfg) {
 
     const memoryLine = `架空案件 V-${cfg.runToken.slice(-6)} の検証メモを整理した（100% 架空）`;
     const finalText = "【架空】最終回答：論点は 予算・日程・体制、ToDo は 見積更新と日程確定です。 [W1][W2]";
-    const finalAnswer = `${finalText}\n${FENCE}json\n${JSON.stringify({
+    // 統合テストが回答 HTML からの変換結果と照合する同一の表を、配布版の手動入力から表示する。
+    const answerTable = (await fs.readFile(new URL("../../fixtures/answer-table.md", import.meta.url), "utf8")).trim();
+    const finalAnswer = `${finalText}\n\n${answerTable}\n\n${FENCE}json\n${JSON.stringify({
       hub: 1,
       run: runId,
       action: "final",
@@ -326,6 +328,21 @@ export async function main(cfg) {
 
     await waitFor("final answer", () => page.evaluate((t) => [...document.querySelectorAll(".answer")].some((n) => n.textContent.includes(t.slice(0, 20))), finalText), 30_000);
     check(true, "最終回答（統合）が運行表に表示された");
+    const checkTable = async (width) => {
+      const rows = await page.evaluate(() => Array.from(document.querySelectorAll(".answer .md-table tr"),
+        (row) => Array.from(row.cells, (cell) => cell.textContent)));
+      check(JSON.stringify(rows) === JSON.stringify([
+        ["作業", "担当", "備考"], ["見積更新", "A", "予算 | 体制"], ["日程確定", "B", "候補を確認 連絡"],
+        ["<FY27>", "<TBD>", "5~7 / 8~9"],
+        ["A\\|B", "120", "A|B A\\|B A\\\\|B A\\\\\\|B"],
+      ]), `最終回答が 5 行 3 列の表になり、全セルの値が一致 @${width}`);
+      const code = await page.evaluate(() => document.querySelector(".answer .md-table td code")?.textContent);
+      check(code === [0, 1, 2, 3].map(n => "A" + "\\".repeat(n) + "|B").join(" "),
+        `コード内の縦棒直前のバックスラッシュが 0〜3 本のまま @${width}`);
+      check(await page.evaluate(() => !document.querySelector(".answer .md-table del")),
+        `数値範囲に取り消し線が付かない @${width}`);
+    };
+    await checkTable(1280);
     const card = await waitFor("memory proposal card", () => page.evaluate(() => {
       const c = [...document.querySelectorAll("section.card")].find((n) => n.textContent.includes("記憶の更新提案"));
       return c ? { text: c.textContent, adds: [...c.querySelectorAll(".diff-add")].map((n) => n.textContent) } : null;
@@ -374,6 +391,7 @@ export async function main(cfg) {
     check(st.cls === 0, `初回表示 CLS = 0.0000 @390 (${st.cls.toFixed(4)})`);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     check(overflow <= 0, `390 幅で横はみ出し無し (${overflow}px)`);
+    await checkTable(390);
     await shot(page, "F-01-07-chat-390.png");
     await page.click('loc=role:button[name="メニューを開く"]', { label: "open drawer" });
     await waitDrawer(page);
@@ -621,6 +639,11 @@ async function runF02Live(page, h) {
   const final = (run.snap.messages || []).find((m) => m.runId === run.run.id && m.label === "final");
   check(!!final && final.text.trim().length > 0, "最終回答が生成された");
   await page.waitForSelector(".answer", { timeout: 15_000 });
+  const cells = await page.evaluate(() => Array.from(document.querySelectorAll(".answer .md-table tr"),
+    row => Array.from(row.cells, cell => cell.textContent.trim())));
+  check(JSON.stringify(cells) === JSON.stringify([
+    ["項目", "内容"], ["試作締切", "2099-02-01"], ["見積担当", "A"],
+  ]), "実際の Copilot から回収した表の見出し・締切・担当が各セルに表示された");
   await shot(page, "F-02-L3-answer-1280.png");
   const hasCard = await waitFor("memory proposal", () => page.evaluate(() => [...document.querySelectorAll("section.card")].some((n) => n.textContent.includes("記憶の更新提案"))), 20_000);
   check(hasCard === true, "長期記憶の更新提案に到達");

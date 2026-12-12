@@ -387,6 +387,33 @@ function standardHandler(opts: { proposal?: { target: string; line: string; cate
 }
 
 describe("integration: HTTP 越しの全体結線", () => {
+  test("回答の表をワーカーから統合へ渡し、配布版の手動検証と同じ Markdown を保存する", async (t) => {
+    const table = `<table><thead><tr><th>作業</th><th>担当</th><th>備考</th></tr></thead>
+      <tbody><tr><td><p><strong>見積更新</strong></p></td><td>A</td><td>予算 | 体制</td></tr>
+      <tr><td>日程確定</td><td>B</td><td><div>候補を確認<br>連絡</div></td></tr>
+      <tr><td>&lt;FY27&gt;</td><td>&lt;TBD&gt;</td><td>5~7 / 8~9</td></tr>
+      <tr><td>A\\|B</td><td>120</td><td><code>A|B A\\|B A\\\\|B A\\\\\\|B</code></td></tr></tbody></table>`;
+    const expected = readFileSync(resolve(".agents/skills/verify-copilot-hub/fixtures/answer-table.md"), "utf8")
+      .trim().replaceAll("\r\n", "\n");
+    const standard = standardHandler();
+    const fake = fakeDriver(async (ctx, req, hooks) => {
+      if (ctx.kind === "worker") return result(table, req.model);
+      if (req.expectedTurnIndex === 1) return standard(ctx, req, hooks);
+      return result(table + withJson("以上です。", {
+        hub: 1, run: runIdOf(req.prompt), action: "final", memory_proposals: [],
+      }));
+    });
+    const hub = await bootHub(t, makeDataDir(t), fake.driver, { automation: true });
+    const c = new Client(hub.origin);
+    await c.login(hub.token);
+    const thread = await newThread(c);
+    const id = await createRun(c, thread, "作業と担当を一覧にする");
+    const snap = await waitRun(c, thread, id, (r) => r.status === "done");
+    assert.equal(snap.messages.find((m) => m.label === "T1")?.text, expected);
+    assert.ok(fake.requests.some(({ kind, req }) => kind === "orchestrator" && req.prompt.includes(expected)));
+    assert.equal(finalOf(snap, id)?.text.replace(/\n{3,}/g, "\n\n"), expected + "\n\n以上です。");
+  });
+
   test("セッション→スレッド→添付→delegate(3+1)→SSE→final→記憶提案の承認→正本・版退避・inbox→archive", async (t) => {
     const dir = makeDataDir(t);
     const fake = fakeDriver(standardHandler({ proposal: { target: "CONTEXT.md", line: "見積は B 社で内定" } }));
@@ -399,7 +426,7 @@ describe("integration: HTTP 越しの全体結線", () => {
 
     await c.login(hub.token);
     const health = await c.call<HealthAuthenticated>("GET", "/health");
-    assert.equal(health.version, "1.0.1");
+    assert.equal(health.version, "1.0.2");
     assert.equal(health.dataDir, dir);
 
     const threadId = await newThread(c);

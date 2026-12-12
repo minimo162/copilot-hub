@@ -207,7 +207,7 @@ describe("HTTP API security, runs, attachments, SSE, settings", () => {
       await rawRequest("/health", { headers: authHeaders })
     ).json()) as Record<string, unknown>;
     assert.equal(h1.ok, true);
-    assert.equal(h1.version, "1.0.1");
+    assert.equal(h1.version, "1.0.2");
     assert.equal(h1.device, "dev-test");
     assert.equal("demoReady" in h1, false);
     assert.equal("flowLastSuccess" in h1, false);
@@ -662,7 +662,7 @@ describe("HTTP API security, runs, attachments, SSE, settings", () => {
     assert.equal(healthRes.status, 200);
     const health = (await healthRes.json()) as { automation: boolean; version: string };
     assert.equal(health.automation, true);
-    assert.equal(health.version, "1.0.1");
+    assert.equal(health.version, "1.0.2");
 
     // personal + automation=true + account="" で POST /cdp/connect が 202 になる
     const connectOk = await rawRequest("/cdp/connect", {

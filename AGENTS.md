@@ -23,6 +23,7 @@
 - 件数を数えるセレクタ（user・answer）に、すでに一致している要素の祖先や子孫を足さない。1 ターンが 2 件と数えられ、2 ターン目が `CONVERSATION_MISMATCH` になる。
 - テスト用の DOM（`tests/fixtures/`）は、実機で採取した入れ子どおりに作る。複数の属性を 1 要素にまとめると、実物では落ちる実装が通る。
 - 回答の解析（`apps/server/src/roles/output.ts`）は、実機で採取した回答の HTML（`tests/fixtures/personal-*.html`）を通して確かめる。個人の Copilot はコードブロックに `pre` を使わず、手書きの `pre > code` だけのテストでは実機で計画 JSON を読めない不具合を見逃した。
+- 表は HTML から変換したワーカー回答・統合回答を F-01 の `answer-table.md` と照合し、配布版の実画面で各セルの値を確認する。
 - 実機の DOM を採取するときは、Hub と同じ起動引数で専用 Edge を起動する。素の引数で起動した Edge はサインイン画面で止まった。
 - 現行の職場 Copilot（`copilot.cloud.microsoft/home`）は「職場／Web」タブが無く「Work IQ」スイッチ（`role=switch`・`aria-checked`）で職場モードを判定する。新しい面のセレクタは既存の列の末尾に足す。
 - 現行の職場 Copilot は画面にメールを出さない（「氏名, 職場アカウント」だけ）。アカウント照合はページの `nestedAppAuthService` の UPN を読み取り専用で使い、アカウント マネージャーを開くクリックはしない。

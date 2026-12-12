@@ -214,11 +214,56 @@ export function domToMarkdown(html: string): string {
   return nodeToMarkdown(root).trim();
 }
 
-function nodeToMarkdown(n: Node): string {
-  if (n.nodeType === 3) return n.textContent ?? "";
+/** GFM の表は 1 行 1 レコード。セル内の段落や縦棒を行・列の区切りにしない。 */
+function tableToMarkdown(table: Element): string {
+  const children = Array.from(table.children);
+  const caption = children.find((el) => el.tagName === "CAPTION");
+  const title = caption ? nodeToMarkdown(caption, true).trim() : "";
+  const rows = children
+    .flatMap((el) => ["THEAD", "TBODY", "TFOOT"].includes(el.tagName) ? Array.from(el.children) : [el])
+    .filter((el) => el.tagName === "TR")
+    .map((row) => Array.from(row.children).filter((el) => el.tagName === "TH" || el.tagName === "TD"))
+    .filter((cells) => cells.length > 0);
+  if (!rows.length) return title ? `\n\n${title}\n\n` : "";
+
+  const lines = rows.map((cells) => cells.map((cell) =>
+    nodeToMarkdown(cell, true).trim().replace(/\s+/g, (space) => /[\r\n]/.test(space) ? " " : space),
+  ));
+  // 結合セルや入れ子は GFM では表現できない。誤った列に値を移さず、行ごとの読み順を残す。
+  if (table.querySelector("table") || rows.some((row) => row.some((cell) =>
+    ["rowspan", "colspan"].some((attr) => cell.hasAttribute(attr) && cell.getAttribute(attr) !== "1"),
+  ))) {
+    return "\n\n" + [title, ...lines.map((row) => row.join(" ／ "))].filter(Boolean).join("\n\n") + "\n\n";
+  }
+  // 先頭行より後ろの行が長い場合も末尾のセルが GFM で切り捨てられないようにする。
+  const width = lines.reduce((max, row) => Math.max(max, row.length), 0);
+  while (lines[0].length < width) lines[0].push("");
+  // 縦棒の直前のバックスラッシュだけを二重にし、縦棒を常に奇数本でエスケープする。
+  const escapePipes = (text: string) => text.replace(/(\\*)\||\\+/g, (part, slashes: string | undefined) =>
+    slashes === undefined ? part : slashes + slashes + "\\|",
+  );
+  const markdown = lines.map((row) =>
+    "| " + row.map(escapePipes).join(" | ") + " |",
+  );
+  markdown.splice(1, 0, "| " + Array<string>(width).fill("---").join(" | ") + " |");
+  return "\n\n" + (title ? title + "\n\n" : "") + markdown.join("\n") + "\n\n";
+}
+
+function nodeToMarkdown(n: Node, tableText = false): string {
+  if (n.nodeType === 3) {
+    const text = n.textContent ?? "";
+    // 表の値が HTML タグや GFM の取り消し線として解釈されるのを防ぐ。
+    // 生成したリンクの URL とコードの中身には触れない。
+    return tableText
+      ? text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("~", "\\~")
+      : text;
+  }
   const e = n as Element;
   const t = e.tagName;
-  const inner = Array.from(n.childNodes).map(nodeToMarkdown).join("");
+  if (t === "TABLE") return tableToMarkdown(e);
+  const inner = Array.from(n.childNodes, (child) =>
+    nodeToMarkdown(child, tableText && t !== "CODE" && t !== "PRE"),
+  ).join("");
   if (/^H[1-6]$/.test(t)) {
     return "\n\n" + "#".repeat(Number(t[1])) + " " + inner + "\n\n";
   }

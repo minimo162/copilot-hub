@@ -125,7 +125,7 @@ function stubBrowser(handler: (path: string, method: string) => Promise<unknown>
 
 const HEALTH = (state: DriverState, automation: boolean): HealthAuthenticated => ({
   ok: true,
-  version: "1.0.1",
+  version: "1.0.2",
   device: "d",
   dataDir: "",
   automation,

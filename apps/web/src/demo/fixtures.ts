@@ -400,7 +400,7 @@ export const SETTINGS: Settings = {
 export function health(state: HealthAuthenticated["cdp"]["state"] = "ready", automation = true): HealthAuthenticated {
   return {
     ok: true,
-    version: "1.0.1",
+    version: "1.0.2",
     device: "desk-01",
     dataDir: String.raw`C:\Users\（ユーザー名）\AppData\Local\copilot-hub\data`,
     automation,

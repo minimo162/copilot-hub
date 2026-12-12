@@ -202,6 +202,39 @@ describe("scheduler pure functions", () => {
 });
 
 describe("output extraction and validation", () => {
+  test("表の前後の本文、キャプション、空のセル、列数の異なる行を残す", () => {
+    const html = `<p>前文</p><table><caption>内訳</caption>
+      <tr><th>区分</th><th>値</th></tr>
+      <tr><td>A</td><td></td><td><a href="https://example.invalid/data">詳細</a></td></tr>
+      <tfoot><tr><th>計</th><td>2</td><td><code>a|b</code></td></tr></tfoot></table><p>後記</p>`;
+    const body = domToMarkdown(html);
+    assert.equal(body.replace(/\n{3,}/g, "\n\n"), [
+      "前文", "", "内訳", "", "| 区分 | 値 |  |", "| --- | --- | --- |",
+      "| A |  | [詳細](<https://example.invalid/data>) |", "| 計 | 2 | `a\\|b` |", "", "後記",
+    ].join("\n"));
+    assert.equal(extractFromDOM(html).body, body);
+    assert.equal(domToMarkdown("<table></table>"), "");
+    assert.equal(domToMarkdown(String.raw`<table><tr><td>A\|B</td><td>C\D</td></tr></table>`),
+      String.raw`| A\\\|B | C\D |` + "\n| --- | --- |");
+  });
+
+  test("表の文字列とコード・リンクの構文を区別する", () => {
+    const html = '<table><tr><td><strong>&lt;FY27&gt;</strong></td><td>5~7 / 8~9</td>' +
+      '<td><a href="https://example.invalid/~user?a=1&amp;b=2">&lt;TBD&gt;</a></td>' +
+      '<td><code>&lt;T&gt; ~</code></td><td>&amp;lt;</td></tr></table>';
+    const expected = "| **&lt;FY27&gt;** | 5\\~7 / 8\\~9 | [&lt;TBD&gt;](<https://example.invalid/~user?a=1&b=2>) | `<T> ~` | &amp;lt; |" +
+      "\n| --- | --- | --- | --- | --- |";
+    assert.equal(domToMarkdown(html), expected);
+    assert.equal(extractFromDOM(html).body, expected);
+  });
+
+  test("結合セルは他の列に値を移さず行ごとに読み、入れ子の表の値を重複させない", () => {
+    const merged = '<table><tr><th colspan="2">連絡先</th></tr><tr><td>A</td><td>B</td></tr></table>';
+    assert.equal(domToMarkdown(merged), "連絡先\n\nA ／ B");
+    const nested = `<table><tr><td>外</td><td>${merged}</td></tr></table>`;
+    assert.equal(domToMarkdown(nested), "外 ／ 連絡先 A ／ B");
+  });
+
   test("extractFromDOM preserves markdown body and strips only terminal json block", () => {
     const html = readFileSync(resolve("tests/fixtures/answer.html"), "utf8");
     const res = extractFromDOM(html);
