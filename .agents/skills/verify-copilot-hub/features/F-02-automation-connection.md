@@ -27,3 +27,5 @@
 
 - Fast：上記の各ボタンの `disabled`、`未保存の変更 3 件`／`変更はありません`／`保存しました` の表示、`/api/v1/settings` の値、run の `cancelled`、Web 必須検査 0 件、スクショ `F-02-01`〜`F-02-04`。
 - Live：`/api/v1/settings` の `automation=true`・`accountKind=work`・`cdpPort`、`cdp.state=ready`、run `done`、`final` メッセージ、提案の承認、データ領域の正本と最終回答の SHA-256（`output_sha256`）、スクショ `F-02-L1`〜`F-02-L4`、Edge の正常終了（`step-timeline.jsonl` の `edge_closed graceful=true`）。
+
+2026-12-12　PS 5.1 で専用 Edge の最終1件を見落として強制終了したため、CIM 列挙を呼び出し側でも配列化し、1件のときも既定の20秒以内で自発終了を待つ。強制回収は PID と起動時刻が一致するものだけに限り、引き続き exit 50 とする。

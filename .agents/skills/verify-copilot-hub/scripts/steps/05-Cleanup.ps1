@@ -49,7 +49,9 @@ if ($Run.tier -eq 'live' -and $Run.live -and $Run.edgeProfile) {
                 $_.Success -and ([IO.Path]::GetFullPath(($_.Groups[1].Value + $_.Groups[2].Value)).TrimEnd('\') -eq $profileFull) })
         })
     }
-    if ((& $getEdge).Count) {
+    # PS 5.1 はスクリプトブロックの出力が1件だと CimInstance 単体になり、.Count が空になる。
+    # 呼び出し側でも配列に固定し、最後の1件も正常終了するまで既定の猶予を使う。
+    if (@(& $getEdge).Count -gt 0) {
         try {
             $version = Invoke-RestMethod -Uri "http://127.0.0.1:$($Run.live.cdpPort)/json/version" -TimeoutSec 3 -UseBasicParsing
             $ws = [Net.WebSockets.ClientWebSocket]::new()
@@ -60,9 +62,14 @@ if ($Run.tier -eq 'live' -and $Run.live -and $Run.edgeProfile) {
             $ws.Dispose()
         } catch { & $Run.mark 'edge_close_error' @{ type = $_.Exception.GetType().Name } }
         $until = [DateTime]::UtcNow.AddSeconds(20)
-        while ((& $getEdge).Count -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 500 }
-        $left = & $getEdge
-        foreach ($p in $left) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue; $leaks.Add([int]$p.ProcessId) }
+        $left = @(& $getEdge)
+        while ($left.Count -gt 0 -and [DateTime]::UtcNow -lt $until) {
+            Start-Sleep -Milliseconds 500
+            $left = @(& $getEdge)
+        }
+        foreach ($p in $left) {
+            if (Stop-Exact ([int]$p.ProcessId) $p.CreationDate) { $leaks.Add([int]$p.ProcessId) }
+        }
         & $Run.mark 'edge_closed' @{ graceful = ($left.Count -eq 0) }
     }
 }
