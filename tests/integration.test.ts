@@ -387,6 +387,25 @@ function standardHandler(opts: { proposal?: { target: string; line: string; cate
 }
 
 describe("integration: HTTP 越しの全体結線", () => {
+  test("直接回答の表に重複した制御 JSON を保存せず、記憶提案は残す", async (t) => {
+    const fake = fakeDriver(async (_ctx, req) => {
+      const envelope = { hub: 1, run: runIdOf(req.prompt), mode: "direct", memory_proposals: [
+        { target: "CONTEXT.md", category: "検証", op: "add", line: "合成の締切を記録する", reason: "合成テスト" },
+      ] };
+      const table = "<table><tr><th>項目</th><th>内容</th></tr><tr><td>試作締切</td><td>2099-02-01</td></tr></table>";
+      return result(table + withJson(JSON.stringify(envelope), envelope));
+    });
+    const hub = await bootHub(t, makeDataDir(t), fake.driver, { automation: true });
+    const c = new Client(hub.origin);
+    await c.login(hub.token);
+    const thread = await newThread(c);
+    const id = await createRun(c, thread, "合成の締切を示す");
+    const snap = await waitRun(c, thread, id, (r) => r.status === "done");
+    assert.equal(finalOf(snap, id)?.text, "| 項目 | 内容 |\n| --- | --- |\n| 試作締切 | 2099-02-01 |");
+    assert.equal(fake.requests.length, 1);
+    assert.equal(snap.proposals.filter(p => p.runId === id).length, 1);
+  });
+
   test("回答の表をワーカーから統合へ渡し、配布版の手動検証と同じ Markdown を保存する", async (t) => {
     const table = `<table><thead><tr><th>作業</th><th>担当</th><th>備考</th></tr></thead>
       <tbody><tr><td><p><strong>見積更新</strong></p></td><td>A</td><td>予算 | 体制</td></tr>

@@ -1194,7 +1194,7 @@ export class Engine {
     const res = await this.executeOrchestratorTurn(runId, "plan");
     if (!res) return;
 
-    let extracted = extractFromDOM(res.html);
+    let extracted = extractFromDOM(res.html, runId);
     let needsRepair = false;
 
     this.db.tx(() => {
@@ -1246,7 +1246,7 @@ export class Engine {
     const repairRes = await this.executeOrchestratorTurn(runId, "plan");
     if (!repairRes) return;
 
-    extracted = extractFromDOM(repairRes.html);
+    extracted = extractFromDOM(repairRes.html, runId);
     this.db.tx(() => {
       const fresh = this.db.need<StoredRun>("run", runId);
       if (fresh.cancelRequested || CLOSED_RUN_STATUSES.has(fresh.status)) return;
@@ -2040,7 +2040,7 @@ export class Engine {
     const res = await this.executeOrchestratorTurn(runId, intId);
     if (!res) return;
 
-    const extracted = extractFromDOM(res.html);
+    const extracted = extractFromDOM(res.html, runId);
     this.db.tx(() => {
       const fresh = this.db.need<StoredRun>("run", runId);
       if (fresh.cancelRequested || CLOSED_RUN_STATUSES.has(fresh.status)) return;

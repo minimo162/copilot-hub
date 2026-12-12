@@ -235,6 +235,25 @@ describe("output extraction and validation", () => {
     assert.equal(domToMarkdown(nested), "外 ／ 連絡先 A ／ B");
   });
 
+  test("制御 JSON と同じ末尾の独立段落だけを除き、本文・コード例・別の run は保持する", () => {
+    const run = "test-run";
+    for (const kind of [{ mode: "direct" }, { action: "final" }]) {
+      const raw = JSON.stringify({ hub: 1, run, ...kind, memory_proposals: [] });
+      const end = `<pre><code class="language-json">${raw}</code></pre>`;
+      const text = `<p>${raw}</p>`;
+      const body = "<p>本文です。</p>";
+      const cleaned = extractFromDOM(body + text + end, run);
+      assert.equal(cleaned.body, "本文です。");
+      assert.equal(cleaned.rawJson, raw);
+      for (const html of [text, text + body, body + `<p>説明：${raw}</p>`,
+        body + `<p><code>${raw}</code></p>`, body + end, body + '<p>{"value":120}</p>']) {
+        assert.equal(extractFromDOM(html + end, run).body, domToMarkdown(html));
+      }
+      assert.equal(extractFromDOM(body + text + end, "different").body, domToMarkdown(body + text));
+      assert.equal(extractFromDOM(body + text, run).body, domToMarkdown(body + text));
+    }
+  });
+
   test("extractFromDOM preserves markdown body and strips only terminal json block", () => {
     const html = readFileSync(resolve("tests/fixtures/answer.html"), "utf8");
     const res = extractFromDOM(html);

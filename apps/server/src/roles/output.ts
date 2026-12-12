@@ -165,7 +165,7 @@ function normalizeScriptorCodeBlocks(
 /**
  * Copilot の応答 HTML（DOM）を Markdown 化し、末尾の `<pre><code class="language-json">` を分離する（CONTRACT §3.2）。
  */
-export function extractFromDOM(html: string): ExtractedOutput {
+export function extractFromDOM(html: string, expectedRunId?: string): ExtractedOutput {
   const doc = parseHTML("<html><body><main></main></body></html>").document;
   const root = doc.querySelector("main");
   if (!root) return parseJsonBlock("", undefined);
@@ -197,8 +197,16 @@ export function extractFromDOM(html: string): ExtractedOutput {
     : undefined;
   if (json !== undefined) end?.remove();
 
-  const md = nodeToMarkdown(root);
-  return parseJsonBlock(md, json);
+  const output = parseJsonBlock(nodeToMarkdown(root), json);
+  // Copilot が末尾の制御ブロックを通常の段落にも重複表示することがある。
+  // 当該 run の有効な直接回答・統合回答と完全一致する末尾の1段落だけを省く。
+  const raw = json?.trim();
+  if (expectedRunId && raw && output.body.endsWith("\n\n" + raw) &&
+      isRecord(output.parsed) && output.parsed.run === expectedRunId &&
+      (directPlanEnvelope.safeParse(output.parsed).success || finalIntegrateEnvelope.safeParse(output.parsed).success)) {
+    output.body = output.body.slice(0, -raw.length).trimEnd();
+  }
+  return output;
 }
 
 /**

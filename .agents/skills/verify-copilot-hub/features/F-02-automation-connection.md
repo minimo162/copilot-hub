@@ -20,7 +20,7 @@
 1. 設定：自動操作 ON・職場・職場アカウント（実行時に注入、画面とログはマスク）・CDP ポート（空きポート）を保存。
 2. 「Edge に接続」→ Hub が `COPILOT_HUB_EDGE_PROFILE_DIR=%LOCALAPPDATA%\vpack\edge\copilot` で専用 Edge を起動。`/api/v1/health` の `cdp.state` が `ready` になるまで待つ（`m365.cloud.microsoft` ⇄ `copilot.cloud.microsoft` の転送は同じ面）。`signin_required`・`work_mode_required`・`account_mismatch` が 45 秒続いたら自動突破せず exit 10。接続後に専用 Edge の窓を画面外（-32000,0）へ移す。
 3. `fixtures/live-request.txt`（4KB 以内・既定 auto・direct で 1 往復・記憶提案 1 件を依頼）を送信。`needs_attention` なら「再試行」を最大 1 回だけ押す。
-4. run が `done`、最終回答の表で見出し・締切・担当の全6セルが指定の順で一致することを確認し、記憶の更新提案カード →「承認して反映」→「反映済み」。
+4. run が `done`、最終回答の表で見出し・締切・担当の全6セルが指定の順で一致し、内部制御 JSON が回答本文と表示画面に混入していないことを確認し、記憶の更新提案カード →「承認して反映」→「反映済み」。
 5. Cleanup で専用 Edge を CDP `Browser.close` で正常終了（KMSI 保護ファイルは触らない）→ Hub 停止。
 
 ## 3. 合格 Observable State

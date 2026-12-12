@@ -644,6 +644,9 @@ async function runF02Live(page, h) {
   check(JSON.stringify(cells) === JSON.stringify([
     ["項目", "内容"], ["試作締切", "2099-02-01"], ["見積担当", "A"],
   ]), "実際の Copilot から回収した表の見出し・締切・担当が各セルに表示された");
+  const rendered = await page.evaluate(() => document.querySelector(".answer")?.innerText || "");
+  check([rendered, final.text].every(text => !text.includes(run.run.id) && !text.includes('"memory_proposals"')),
+    "最終回答の画面と保存本文の両方に内部制御 JSON が混入していない");
   await shot(page, "F-02-L3-answer-1280.png");
   const hasCard = await waitFor("memory proposal", () => page.evaluate(() => [...document.querySelectorAll("section.card")].some((n) => n.textContent.includes("記憶の更新提案"))), 20_000);
   check(hasCard === true, "長期記憶の更新提案に到達");
